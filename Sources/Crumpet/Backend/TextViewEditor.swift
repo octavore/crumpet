@@ -690,8 +690,10 @@ struct TextViewEditor: PlatformViewRepresentable {
       else { return false }
       let tab = clampedListIndent
       let column = leadingColumn(of: line as String, tab: tab)
-      guard let item = enclosingLevels(above: lineStart, in: str, tab: tab).last,
-        item.content <= column
+      guard
+        enclosingLevels(above: lineStart, in: str, tab: tab).contains(where: {
+          $0.content <= column
+        })
       else { return false }
       if blank {
         replaceText(

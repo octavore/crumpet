@@ -118,6 +118,9 @@ final class ListContinuationTests: XCTestCase {
       XCTAssertEqual(pressReturns(2, after: "- a\n  more"), ["- a\n  more\n  ", "- a\n  more\n"])
       XCTAssertEqual(
         pressReturns(2, after: "- a\n\n  para"), ["- a\n\n  para\n  ", "- a\n\n  para\n"])
+      XCTAssertEqual(
+        pressReturns(2, after: "- a\n  - b\n\n  para"),
+        ["- a\n  - b\n\n  para\n  ", "- a\n  - b\n\n  para\n"])
     }
 
     /// After Return leaves the item, the caret is drawn at column 0 before any
