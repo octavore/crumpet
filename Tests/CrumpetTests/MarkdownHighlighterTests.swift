@@ -130,9 +130,123 @@ final class MarkdownHighlighterTests: XCTestCase {
         storage.attribute(.listBulletMarker, at: loc, effectiveRange: nil),
         "\(marker) bullet should be tagged")
     }
-    // The ordered marker's digit is left alone.
+    // The ordered marker's digit is not drawn as a glyph.
     XCTAssertNil(
       storage.attribute(.listBulletMarker, at: index(of: "1. four", in: md), effectiveRange: nil))
+  }
+
+  /// First-line indent of the line containing `needle`.
+  private func firstLineIndent(_ storage: NSTextStorage, _ needle: String) -> CGFloat {
+    let loc = (storage.string as NSString).range(of: needle).location
+    let style = storage.attribute(.paragraphStyle, at: loc, effectiveRange: nil)
+    return (style as? NSParagraphStyle)?.firstLineHeadIndent ?? 0
+  }
+
+  /// Right edge x position of the marker on the item line starting with
+  /// `prefix`, from the first-line indent plus the marker width in the
+  /// tabular font.
+  private func markerEnd(_ storage: NSTextStorage, _ prefix: String) -> CGFloat {
+    let marker = prefix.split(separator: " ").first.map(String.init) ?? prefix
+    let width = (marker as NSString)
+      .size(withAttributes: [.font: MarkdownHighlighter.tabularBodyFont]).width
+    return firstLineIndent(storage, prefix) + width
+  }
+
+  func testOrderedMarkersRightAlignAcrossDigitCounts() {
+    var md = ""
+    for n in 1...10 { md += "\(n). item \(n)\n" }
+    for storage in [styled(md), typed(md)] {
+      let ten = markerEnd(storage, "10. item")
+      XCTAssertGreaterThan(firstLineIndent(storage, "9. item"), 0)
+      XCTAssertEqual(markerEnd(storage, "9. item"), ten, accuracy: 0.01)
+      XCTAssertEqual(markerEnd(storage, "1. item"), ten, accuracy: 0.01)
+    }
+  }
+
+  func testOrderedMarkerPaddingOnlyOnMarkerLine() {
+    var md = ""
+    for n in 1...9 { md += "\(n). item \(n)\n" }
+    md += "\n   continued\n\n10. item 10\n"
+    let storage = styled(md)
+    XCTAssertGreaterThan(firstLineIndent(storage, "9. item"), 0)
+    XCTAssertEqual(firstLineIndent(storage, "continued"), 0, accuracy: 0.01)
+  }
+
+  func testTypingTenthItemDoesNotShiftEarlierItems() {
+    var md = ""
+    for n in 1...9 { md += "\(n). item \(n)\n" }
+    let storage = NSTextStorage(string: md)
+    let highlighter = MarkdownHighlighter()
+    highlighter.highlight(storage)
+    storage.delegate = highlighter
+    let before = markerEnd(storage, "1. item")
+    XCTAssertGreaterThan(firstLineIndent(storage, "1. item"), 0)
+    // The debounced reparse is not settled, so only immediate restyling counts.
+    for ch in "10. item 10" {
+      storage.replaceCharacters(
+        in: NSRange(location: storage.length, length: 0), with: String(ch))
+    }
+    XCTAssertEqual(markerEnd(storage, "1. item"), before, accuracy: 0.01)
+    XCTAssertEqual(markerEnd(storage, "10. item"), before, accuracy: 0.01)
+  }
+
+  func testBulletAndOrderedTextAlign() {
+    let md = "- bullet\n\ntext\n\n1. one\n\ntext\n\n10) ten\n"
+    for storage in [styled(md), typed(md)] {
+      let bullet = headIndent(storage, at: index(of: "bullet", in: md))
+      XCTAssertGreaterThan(bullet, 0)
+      XCTAssertEqual(headIndent(storage, at: index(of: "one", in: md)), bullet, accuracy: 0.01)
+      XCTAssertEqual(headIndent(storage, at: index(of: "ten", in: md)), bullet, accuracy: 0.01)
+      XCTAssertGreaterThan(firstLineIndent(storage, "- bullet"), 0)
+    }
+  }
+
+  func testNestedMarkerColumnStartsAtParentText() {
+    let md = "- parent\n  - child\n"
+    let storage = styled(md)
+    let parent = headIndent(storage, at: index(of: "parent", in: md))
+    let child = headIndent(storage, at: index(of: "child", in: md))
+    XCTAssertEqual(child - parent, parent, accuracy: 0.01)
+  }
+
+  func testOrderedMarkerHasTrailingKern() {
+    let md = "1. one\n2) two"
+    let storage = styled(md)
+    let expected = MarkdownHighlighter.orderedMarkerKern
+    for delimiter in ["1.", "2)"] {
+      let loc = index(of: delimiter, in: md) + 1
+      XCTAssertEqual(
+        storage.attribute(.kern, at: loc, effectiveRange: nil) as? CGFloat, expected)
+    }
+  }
+
+  func testOrderedMarkerPaddingSurvivesKeystroke() {
+    var md = ""
+    for n in 1...10 { md += "\(n). item \(n)\n" }
+    let storage = NSTextStorage(string: md)
+    let highlighter = MarkdownHighlighter()
+    highlighter.highlight(storage)
+    storage.delegate = highlighter
+    let before = firstLineIndent(storage, "9. item")
+    let loc = (md as NSString).range(of: "item 9").location + 4
+    storage.replaceCharacters(in: NSRange(location: loc, length: 0), with: "x")
+    XCTAssertGreaterThan(before, 0)
+    XCTAssertEqual(firstLineIndent(storage, "9. itemx"), before, accuracy: 0.01)
+  }
+
+  func testOrderedMarkerUsesBulletColor() {
+    let md = "1. one\n2) two"
+    let storage = styled(md)
+    let bullet = PlatformColor(Typography.colorScheme.listBullet)
+    for marker in ["1.", "2)"] {
+      let loc = index(of: marker, in: md)
+      for offset in 0..<2 {
+        XCTAssertEqual(
+          storage.attribute(.foregroundColor, at: loc + offset, effectiveRange: nil)
+            as? PlatformColor,
+          bullet, "\(marker) should use the bullet color")
+      }
+    }
   }
 
   func testBulletTagOnlyCoversTheMarker() {
@@ -261,47 +375,11 @@ final class MarkdownHighlighterTests: XCTestCase {
 
   // MARK: Lists
 
-  func testUnorderedListItemHangsIndent() {
-    let md = "- item"
-    let storage = styled(md)
-    XCTAssertGreaterThan(
-      headIndent(storage, at: index(of: "item", in: md)), 0,
-      "an unordered list item should hang-indent its wrapped lines")
-  }
-
-  func testOrderedListItemHangsIndent() {
-    let md = "1. item"
-    let storage = styled(md)
-    XCTAssertGreaterThan(
-      headIndent(storage, at: index(of: "item", in: md)), 0,
-      "an ordered list item should hang-indent its wrapped lines")
-  }
-
-  /// A wider marker (`10.` vs `1.`) yields a wider hanging indent.
+  /// A marker wider than the two reserved digits hangs further.
   func testWiderMarkerHangsFurther() {
-    let one = styled("1. item")
-    let ten = styled("10. item")
-    XCTAssertGreaterThan(
-      headIndent(ten, at: index(of: "item", in: "10. item")),
-      headIndent(one, at: index(of: "item", in: "1. item")))
-  }
-
-  /// A nested item indents further than the item that contains it.
-  func testNestedListIndentsDeeper() {
-    let md = "- outer\n  - inner"
-    let storage = styled(md)
-    XCTAssertGreaterThan(
-      headIndent(storage, at: index(of: "inner", in: md)),
-      headIndent(storage, at: index(of: "outer", in: md)),
-      "a nested list item should hang further than its parent")
-  }
-
-  func testUnorderedListItemHangsIndent_typed() {
-    let md = "- item"
-    let storage = typed(md)
-    XCTAssertGreaterThan(
-      headIndent(storage, at: index(of: "item", in: md)), 0,
-      "a list item typed character by character should still hang-indent")
+    let ten = headIndent(styled("10. item"), at: index(of: "item", in: "10. item"))
+    let hundred = headIndent(styled("100. item"), at: index(of: "item", in: "100. item"))
+    XCTAssertGreaterThan(hundred, ten)
   }
 
   /// Deleting the marker demotes the item back to a plain body paragraph with no

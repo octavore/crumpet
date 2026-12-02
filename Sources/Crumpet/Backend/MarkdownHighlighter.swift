@@ -285,14 +285,19 @@ final class MarkdownHighlighter: NSObject {
 
   /// Styles `node` and its descendants that intersect `targets`. `base` is
   /// the document offset of the parsed text: zero for the whole-document
-  /// tree, the paragraph's location for a local parse.
+  /// tree, the paragraph's location for a local parse. `widestMarker` is the
+  /// widest ordered marker of the enclosing list. `itemTextIndent` is the text
+  /// indent of the enclosing list item.
   func styleBlock(
     _ node: Node, in storage: NSTextStorage, source: NSString, targets: [NSRange], base: Int = 0,
-    phase: Phase
+    phase: Phase, widestMarker: Int = 0, itemTextIndent: CGFloat? = nil
   ) {
     let range = nsRange(node.byteRange, base: base)
     guard intersects(range, targets) else { return }
 
+    // Length of the widest ordered marker among the children of a list.
+    var childWidestMarker = 0
+    var childTextIndent = itemTextIndent
     switch node.nodeType ?? "" {
     case "atx_heading", "setext_heading":
       // Setext headings are left as plain text, since a `-` line under a list
@@ -323,10 +328,16 @@ final class MarkdownHighlighter: NSObject {
         styleInline(node, range: range, in: storage, source: source, base: base)
       }
       return
+    case "list":
+      if phase == .block {
+        childWidestMarker = widestOrderedMarker(in: node, source: source, base: base)
+      }
     case "list_item":
       // A nested item overrides this indent with its own.
       if phase == .block {
-        applyListIndent(node, range: range, in: storage, source: source, base: base)
+        childTextIndent = applyListIndent(
+          node, range: range, in: storage, source: source, base: base, widestMarker: widestMarker,
+          parentTextIndent: itemTextIndent)
       }
       // The bullet's font is per-character, so it is applied in the inline
       // pass. The keystroke path then re-applies it too.
@@ -344,7 +355,9 @@ final class MarkdownHighlighter: NSObject {
 
     for index in 0..<node.childCount {
       if let child = node.child(at: index) {
-        styleBlock(child, in: storage, source: source, targets: targets, base: base, phase: phase)
+        styleBlock(
+          child, in: storage, source: source, targets: targets, base: base, phase: phase,
+          widestMarker: childWidestMarker, itemTextIndent: childTextIndent)
       }
     }
   }
@@ -525,8 +538,26 @@ final class MarkdownHighlighter: NSObject {
       if let end = enclosingBlock(at: last, root: root) {
         expanded = NSUnionRange(expanded, end)
       }
+      // Ordered item text aligns to the widest marker, so an edit restyles its list.
+      for offset in [range.location, last] {
+        if let list = ancestor(at: offset, root: root, in: ["list"]), isOrderedList(list) {
+          expanded = NSUnionRange(expanded, nsRange(list.byteRange))
+        }
+      }
       return expanded
     }
+  }
+
+  /// Whether the first item of `list` has an ordered marker.
+  private func isOrderedList(_ list: Node) -> Bool {
+    guard let item = list.child(at: 0) else { return false }
+    for index in 0..<item.childCount {
+      guard let type = item.child(at: index)?.nodeType, type.hasPrefix("list_marker") else {
+        continue
+      }
+      return type.hasPrefix("list_marker_dot") || type.hasPrefix("list_marker_parenthesis")
+    }
+    return false
   }
 
   private func enclosingBlock(at offset: Int, root: Node) -> NSRange? {

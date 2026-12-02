@@ -160,7 +160,8 @@ public enum ListBulletStyle: String, CaseIterable, Identifiable, Codable, Sendab
   }
 
   /// Trailing space between the marker glyph and the item text, as a multiple
-  /// of the body size, applied as kerning on the marker character.
+  /// of the body size, applied as kerning on the marker character. The
+  /// highlighter adds `MarkdownHighlighter.listMarkerGap` to it.
   var markerTrailingKern: CGFloat {
     switch self {
     case .asTyped: 0

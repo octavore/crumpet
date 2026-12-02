@@ -25,9 +25,9 @@ public struct EditorColorScheme: Sendable, Equatable {
   public var italic: Color
   /// Link and image text (`[text](url)`, `![alt](url)`, autolinks).
   public var link: Color
-  /// Unordered list bullet glyphs (`-`, `*`, `+`, rendered as
-  /// ``ListBulletStyle`` markers). Ordered markers (`1.`, `2)`) stay in
-  /// `text`, since they're literal source characters, not a drawn glyph.
+  /// List markers. Unordered bullets (`-`, `*`, `+`) render as
+  /// ``ListBulletStyle`` glyphs. Ordered markers (`1.`, `2)`) are colored in
+  /// place.
   public var listBullet: Color
   /// The page background behind the document. Defaults to
   /// ``Color/editorBackground``, so it adapts to light/dark mode like the rest
