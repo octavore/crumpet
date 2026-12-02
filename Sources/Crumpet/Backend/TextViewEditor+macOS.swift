@@ -189,11 +189,12 @@
     /// Intercept Return to continue a list. `insertNewline:` is plain Return only;
     /// Shift-Return maps to `insertLineBreak:`, so a soft break still falls through
     /// to the default and doesn't spawn a marker. Tab and Shift-Tab indent and
-    /// dedent list items; outside a list they fall through to the default.
+    /// dedent list items. Tab in the leading whitespace of a line inserts
+    /// spaces. Otherwise they fall through to the default.
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
       switch commandSelector {
       case #selector(NSResponder.insertNewline(_:)): return handleListNewline()
-      case #selector(NSResponder.insertTab(_:)): return shiftListIndent(outdent: false)
+      case #selector(NSResponder.insertTab(_:)): return handleTab()
       case #selector(NSResponder.insertBacktab(_:)): return shiftListIndent(outdent: true)
       case #selector(NSResponder.deleteBackward(_:)): return handleListBackspace()
       default: return false

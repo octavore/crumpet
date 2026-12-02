@@ -133,7 +133,8 @@
       scheduleBindingSync()
     }
 
-    /// Intercept Return to continue a list, a hardware Tab to indent one, and
+    /// Intercept Return to continue a list, a hardware Tab to indent one or
+    /// to insert spaces in leading whitespace, and
     /// Backspace to delete a marker. When we handle it ourselves (marker
     /// inserted or dropped, item indented), suppress the text view's own edit.
     func textView(
@@ -142,7 +143,7 @@
       if text.isEmpty, range.length == 1, handleListBackspace() { return false }
       switch text {
       case "\n": return !handleListNewline()
-      case "\t": return !shiftListIndent(outdent: false)
+      case "\t": return !handleTab()
       default: return !handleSurroundInput(text, in: range)
       }
     }

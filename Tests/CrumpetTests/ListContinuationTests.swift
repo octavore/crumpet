@@ -332,6 +332,40 @@ final class ListContinuationTests: XCTestCase {
       XCTAssertEqual(r.selection, NSRange(location: 7, length: 0))
     }
 
+    /// Tab in the leading whitespace of a non-list line inserts `listIndent`
+    /// spaces. Tab elsewhere in the line, or over a selection, is left to the
+    /// text view.
+    func testTabInLeadingWhitespaceInsertsSpaces() {
+      func press(_ text: String, caret: Int, length: Int = 0) -> (Bool, String, Int) {
+        let (coord, tv) = makeEditor(text)
+        coord.listIndent = 4
+        tv.setSelectedRange(NSRange(location: caret, length: length))
+        let handled = coord.handleTab()
+        return (handled, tv.string, tv.selectedRange().location)
+      }
+      let start = press("para", caret: 0)
+      XCTAssertTrue(start.0)
+      XCTAssertEqual(start.1, "    para")
+      XCTAssertEqual(start.2, 4)
+      XCTAssertEqual(press("a\n  b", caret: 4).1, "a\n      b")
+      XCTAssertEqual(press("", caret: 0).1, "    ")
+      XCTAssertFalse(press("para", caret: 2).0)
+      XCTAssertFalse(press("para", caret: 0, length: 2).0)
+    }
+
+    /// Shift-Tab on a paragraph line of an item moves it to the content column
+    /// of the enclosing item, then out of the list. A line past the item
+    /// content column moves to that column first.
+    func testShiftTabDedentsItemParagraphLine() {
+      XCTAssertEqual(tab("- a\n  - b\n    asdf|", outdent: true), "- a\n  - b\n  asdf")
+      XCTAssertEqual(tab("- a\n  - b\n  asdf|", outdent: true), "- a\n  - b\nasdf")
+      XCTAssertEqual(tab("- a\n\n      code|", outdent: true), "- a\n\n  code")
+      XCTAssertEqual(
+        tab("- a\n  - b\n    one|\n    two", outdent: true), "- a\n  - b\n  one\n    two")
+      XCTAssertFalse(shift("- a\n\npara", outdent: true).handled)
+      XCTAssertFalse(shift("- a\n  b", outdent: false).handled)
+    }
+
     /// Shift-Tab on a selected nested list dedents the nested items, even if
     /// the top item is already at column 0.
     func testShiftTabDedentsSelectedNestedItems() {

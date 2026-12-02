@@ -668,6 +668,34 @@ struct TextViewEditor: PlatformViewRepresentable {
       return min(max(listIndent, range.lowerBound), range.upperBound)
     }
 
+    /// Handles Tab. Shifts the list items in the selection, or inserts
+    /// `listIndent` spaces if the caret is in the leading whitespace of a
+    /// line. Returns false otherwise, letting the text view insert a tab.
+    func handleTab() -> Bool {
+      shiftListIndent(outdent: false) || insertIndentSpaces()
+    }
+
+    /// Inserts `listIndent` spaces at the caret if it is in the leading
+    /// whitespace of a line. Returns false for a selection or any other caret
+    /// position.
+    private func insertIndentSpaces() -> Bool {
+      guard let tv = textView, let storage = tv.optionalTextStorage else { return false }
+      let str = storage.mutableString
+      let sel = tv.selectedRange
+      guard sel.length == 0 else { return false }
+      var index = str.paragraphRange(for: sel).location
+      while index < sel.location,
+        str.character(at: index) == 0x20 || str.character(at: index) == 0x09
+      {
+        index += 1
+      }
+      guard index == sel.location else { return false }
+      let spaces = String(repeating: " ", count: clampedListIndent)
+      replaceText(
+        spaces, in: sel, thenSelect: NSRange(location: sel.location + spaces.count, length: 0))
+      return true
+    }
+
     /// Handles Enter on a paragraph line of a list item. A line with text is
     /// split at the selection, and the new line gets the same leading
     /// whitespace, so it stays in the item. A line of only whitespace is
@@ -780,16 +808,19 @@ struct TextViewEditor: PlatformViewRepresentable {
     /// Indents or dedents the list items in the selection by `listIndent`
     /// spaces, as one edit. Lines nested under a shifted item move with it,
     /// including lines past the selection. A line is nested if it reaches the
-    /// item content column. Other lines are left alone.
-    /// Dedent removes up to `listIndent` columns of leading indentation.
+    /// item content column.
+    /// Dedent removes up to `listIndent` columns of leading indentation from
+    /// a list item. Dedent moves a selected paragraph line of a list item to
+    /// the item content column, or from there to the content column of the
+    /// enclosing item, or to column 0. Other lines are left alone.
     /// Indent moves an item to the next deeper level among the list items that
     /// enclose it, and continues the numbering of that level. With no deeper
     /// level, the item becomes a child of the list item above, and an ordered
     /// child is renumbered to 1. An item already deeper than the list item
     /// above is not indented. `listIndent` is clamped to
     /// `Typography.listIndentRange`.
-    /// Returns false when no selected line is a list item, so the text view
-    /// can apply its default Tab behavior.
+    /// Returns false when no selected line is a list item or a dedented
+    /// paragraph line, so the text view can apply its default Tab behavior.
     func shiftListIndent(outdent: Bool) -> Bool {
       guard let tv = textView, let storage = tv.optionalTextStorage else { return false }
       let str = storage.mutableString
@@ -804,7 +835,7 @@ struct TextViewEditor: PlatformViewRepresentable {
       }
       var lines: [Line] = []
       var result = ""
-      var anyList = false
+      var handled = false
       var pos = block.location
       // End of the rewritten text. Grows past the selection to take in the
       // lines nested under the last shifted item.
@@ -846,7 +877,7 @@ struct TextViewEditor: PlatformViewRepresentable {
         } else if nested, let carry {
           out = shifted(text, by: carry.shift, tab: pad.count)
         } else if parseListPrefix(content as NSString) != nil {
-          anyList = true
+          handled = true
           if outdent {
             out = shifted(text, by: -pad.count, tab: pad.count)
           } else if let previous = levels.last,
@@ -875,6 +906,15 @@ struct TextViewEditor: PlatformViewRepresentable {
           carry = moved == 0 ? nil : (column, contentColumn, moved)
         } else {
           carry = nil
+          if outdent, let owner = levels.lastIndex(where: { $0.content <= column }) {
+            // A paragraph line of an item moves to the item content column,
+            // or from there to the content column of the enclosing item.
+            handled = true
+            let target =
+              column > levels[owner].content
+              ? levels[owner].content : owner > 0 ? levels[owner - 1].content : 0
+            out = shifted(text, by: target - column, tab: pad.count)
+          }
         }
         let delta = (out as NSString).length - (text as NSString).length
         if interruptsList(out) {
@@ -893,7 +933,7 @@ struct TextViewEditor: PlatformViewRepresentable {
         result += out
         pos = NSMaxRange(range)
       } while pos < str.length
-      guard anyList else { return false }
+      guard handled else { return false }
       let rewritten = NSRange(location: block.location, length: end - block.location)
 
       // Moves an original offset to where it lands in the rewritten block,
