@@ -121,7 +121,9 @@ public struct EditorSettings: Codable, Equatable, Sendable {
       try c.decodeIfPresent(Bool.self, forKey: .experimentalTables) ?? d.experimentalTables
     listBullet =
       try c.decodeIfPresent(ListBulletStyle.self, forKey: .listBullet) ?? d.listBullet
-    listIndent = try c.decodeIfPresent(Int.self, forKey: .listIndent) ?? d.listIndent
+    let range = Typography.listIndentRange
+    let indent = try c.decodeIfPresent(Int.self, forKey: .listIndent) ?? d.listIndent
+    listIndent = min(max(indent, range.lowerBound), range.upperBound)
   }
 
   /// Encodes every option under its property name.

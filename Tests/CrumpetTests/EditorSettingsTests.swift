@@ -42,4 +42,10 @@ final class EditorSettingsTests: XCTestCase {
     XCTAssertEqual(settings.horizontalPadding, EditorSettings().horizontalPadding)
     XCTAssertEqual(settings.verticalPadding, EditorSettings().verticalPadding)
   }
+
+  /// A saved list indent outside `Typography.listIndentRange` is clamped.
+  func testListIndentIsClampedOnDecode() throws {
+    XCTAssertEqual(try XCTUnwrap(EditorSettings(rawValue: #"{"listIndent": 7}"#)).listIndent, 4)
+    XCTAssertEqual(try XCTUnwrap(EditorSettings(rawValue: #"{"listIndent": 0}"#)).listIndent, 1)
+  }
 }

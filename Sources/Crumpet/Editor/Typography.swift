@@ -242,8 +242,10 @@ public enum Typography {
   /// The default number of spaces Tab adds to (and Shift-Tab removes from) a
   /// list item's indentation.
   public static let defaultListIndent = 2
-  /// The list indents ``EditorSettingsForm`` offers, in spaces.
-  public static let listIndentRange: ClosedRange<Int> = 1...8
+  /// The list indents ``EditorSettingsForm`` offers, in spaces. A nested item
+  /// must start at most three columns past the parent's content column, and
+  /// the content column is at least 2. Larger indents do not nest in Markdown.
+  public static let listIndentRange: ClosedRange<Int> = 1...4
 
   // Read and written only on the main actor (the editor and its highlighter),
   // but `TextStyle.font` is nonisolated, so opt out of the global-actor check.
