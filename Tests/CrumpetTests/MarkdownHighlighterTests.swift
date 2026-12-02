@@ -74,19 +74,26 @@ final class MarkdownHighlighterTests: XCTestCase {
     XCTAssertEqual(more.firstLineHeadIndent + spaces, item.headIndent, accuracy: 0.01)
   }
 
-  /// A lazy continuation line is drawn at its typed indent, not aligned with
-  /// the item text.
+  /// A lazy continuation line at column 0 is not indented.
   func testLazyContinuationLineIsNotIndented() {
     let storage = styled("- p\nlazy\n")
     let lazy = paragraphStyle(storage, at: 4)
     XCTAssertEqual(lazy.firstLineHeadIndent, 0, accuracy: 0.01)
     XCTAssertEqual(lazy.headIndent, 0, accuracy: 0.01)
+  }
 
-    let nested = styled("- a\n  - b\n  lazy\n")
-    let line = paragraphStyle(nested, at: 10)
+  /// A line under a nested item that reaches only the outer item content
+  /// column is aligned with the outer item text. This holds for a lazy
+  /// continuation line and for a paragraph after a blank line.
+  func testLineUnderNestedItemAlignsWithOuterItem() {
     let spaces = "  ".size(withAttributes: [.font: TextStyle.body.font]).width
-    XCTAssertEqual(line.firstLineHeadIndent, 0, accuracy: 0.01)
-    XCTAssertEqual(line.headIndent, spaces, accuracy: 0.01)
+    for doc in ["- a\n  - b\n  para\n", "- a\n  - b\n\n  para\n"] {
+      let storage = styled(doc)
+      let outer = paragraphStyle(storage, at: 0)
+      let para = paragraphStyle(storage, at: (doc as NSString).range(of: "  para").location)
+      XCTAssertEqual(para.headIndent, outer.headIndent, accuracy: 0.01, doc)
+      XCTAssertEqual(para.firstLineHeadIndent + spaces, outer.headIndent, accuracy: 0.01, doc)
+    }
   }
 
   /// Editing a later item keeps the continuation lines of an earlier item

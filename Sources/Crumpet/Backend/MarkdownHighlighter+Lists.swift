@@ -91,9 +91,13 @@ extension MarkdownHighlighter {
     return (natural + padding, padding)
   }
 
-  /// Sets `indent` as the head indent of the paragraphs of `itemRange`, and
-  /// pads the first line of the paragraph at `markerLine` by `padding`. Other
-  /// lines are marked as continuation lines with `contentColumn`.
+  /// Sets `indent` as the head indent of the item lines of `itemRange`, and
+  /// pads the line at `markerLine` by `padding`. Item lines are the marker
+  /// line and lines indented to `contentColumn`. They are marked as
+  /// continuation lines with `contentColumn`. Other lines keep the indent of
+  /// an enclosing item they reach, or the body style. This covers lazy
+  /// continuation lines and the lines a nested item range reaches past its
+  /// end.
   private func applyItemIndent(
     _ indent: CGFloat, padding: CGFloat, contentColumn: Int, itemRange range: NSRange,
     markerLine: Int, in storage: NSTextStorage, source: NSString
@@ -101,33 +105,44 @@ extension MarkdownHighlighter {
     let style = NSMutableParagraphStyle()
     style.setParagraphStyle(TextStyle.body.paragraphStyle)
     style.headIndent = indent
-    // Attribute fixing applies each paragraph's first-character style to the
-    // whole paragraph, so the style must start at the paragraph start, not at
-    // a nested item's marker.
-    let paragraphs = source.paragraphRange(for: range)
-    storage.addAttribute(.paragraphStyle, value: style, range: paragraphs)
-    indentedParagraphs.append(paragraphs)
-    storage.addAttribute(.listContinuation, value: contentColumn, range: paragraphs)
-
     // Only the marker line is padded. `alignListContinuations` indents the
     // continuation lines once their fonts are set.
-    let line = source.paragraphRange(for: NSRange(location: markerLine, length: 0))
-    storage.removeAttribute(.listContinuation, range: line)
-    if padding > 0 {
-      let markerStyle = NSMutableParagraphStyle()
-      markerStyle.setParagraphStyle(style)
-      markerStyle.firstLineHeadIndent += padding
-      storage.addAttribute(.paragraphStyle, value: markerStyle, range: line)
+    let markerStyle = NSMutableParagraphStyle()
+    markerStyle.setParagraphStyle(style)
+    markerStyle.firstLineHeadIndent += padding
+    let marker = source.paragraphRange(for: NSRange(location: markerLine, length: 0))
+
+    // Attribute fixing applies each paragraph's first-character style to the
+    // whole paragraph, so styles are set on whole lines, not from a nested
+    // item's marker.
+    let paragraphs = source.paragraphRange(for: range)
+    indentedParagraphs.append(paragraphs)
+    forEachLine(covering: [paragraphs], in: source) { line in
+      if line.location == marker.location {
+        storage.addAttribute(.paragraphStyle, value: markerStyle, range: line)
+        storage.removeAttribute(.listContinuation, range: line)
+      } else if indentation(of: line, upTo: contentColumn, in: source) == contentColumn {
+        storage.addAttribute(.paragraphStyle, value: style, range: line)
+        storage.addAttribute(.listContinuation, value: contentColumn, range: line)
+      }
     }
+  }
+
+  /// Number of leading spaces and tabs of `line`, up to `limit`.
+  private func indentation(of line: NSRange, upTo limit: Int, in source: NSString) -> Int {
+    var count = 0
+    while count < limit, count < line.length,
+      isIndentation(source.character(at: line.location + count))
+    {
+      count += 1
+    }
+    return count
   }
 
   /// Aligns the text of list continuation lines in `ranges` with the item
   /// text. Leading whitespace up to the item content column is drawn within
   /// the hanging indent. Further whitespace, such as the indent of code in
-  /// the item, is drawn after it. A line with less indentation than the item
-  /// content column is drawn at its typed indent. This covers lazy
-  /// continuation lines and blank lines.
-  /// Runs after block styling, since the
+  /// the item, is drawn after it. Runs after block styling, since the
   /// whitespace width depends on the line font.
   func alignListContinuations(in ranges: [NSRange], source: NSString, storage: NSTextStorage) {
     forEachLine(covering: ranges, in: source) { line in
@@ -137,25 +152,12 @@ extension MarkdownHighlighter {
         let style = storage.attribute(.paragraphStyle, at: line.location, effectiveRange: nil)
           as? NSParagraphStyle
       else { return }
-      var count = 0
-      while count < column, count < line.length,
-        isIndentation(source.character(at: line.location + count))
-      {
-        count += 1
-      }
+      let count = indentation(of: line, upTo: column, in: source)
       let width = storage.attributedSubstring(from: NSRange(location: line.location, length: count))
         .size().width
       let aligned = NSMutableParagraphStyle()
       aligned.setParagraphStyle(style)
-      if count < column {
-        // A lazy continuation line, or a blank line with less indent than the
-        // item text, is drawn at its typed indent, as if it were outside the
-        // item.
-        aligned.firstLineHeadIndent = 0
-        aligned.headIndent = width
-      } else {
-        aligned.firstLineHeadIndent = max(0, style.headIndent - width)
-      }
+      aligned.firstLineHeadIndent = max(0, style.headIndent - width)
       storage.addAttribute(.paragraphStyle, value: aligned, range: line)
     }
   }
