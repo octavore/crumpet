@@ -29,12 +29,17 @@ extension MarkdownHighlighter {
     guard range.length > 0 else { return nil }
     // The prefix runs from the line start to the first child that is not the
     // marker. Measuring from the line start counts a nested item's leading
-    // indentation, which tree-sitter assigns to the parent.
+    // indentation, which tree-sitter assigns to the parent. An empty item has
+    // no child after the marker, so its prefix ends at the marker end.
     var contentStart = range.location
     for index in 0..<node.childCount {
       guard let child = node.child(at: index) else { continue }
-      if (child.nodeType ?? "").hasPrefix("list_marker") { continue }
-      contentStart = nsRange(child.byteRange, base: base).location
+      let childRange = nsRange(child.byteRange, base: base)
+      if (child.nodeType ?? "").hasPrefix("list_marker") {
+        contentStart = NSMaxRange(childRange)
+        continue
+      }
+      contentStart = childRange.location
       break
     }
     let lineStart = source.lineRange(for: NSRange(location: range.location, length: 0)).location

@@ -201,6 +201,29 @@ final class MarkdownHighlighterTests: XCTestCase {
     }
   }
 
+  func testEmptyItemIndentsLikeItsSiblings() {
+    let md = "- one\n- \n- three\n"
+    let empty = index(of: "- \n", in: md)
+    let styledStorage = styled(md)
+
+    let storage = NSTextStorage(string: "- one\n- three\n")
+    let highlighter = MarkdownHighlighter()
+    highlighter.highlight(storage)
+    storage.delegate = highlighter
+    storage.replaceCharacters(in: NSRange(location: 6, length: 0), with: "- \n")
+    highlighter.flushPendingParse(storage)
+
+    for storage in [styledStorage, storage] {
+      let style = storage.attribute(.paragraphStyle, at: empty, effectiveRange: nil)
+      let first = (style as? NSParagraphStyle)?.firstLineHeadIndent ?? 0
+      XCTAssertGreaterThan(firstLineIndent(storage, "- one"), 0)
+      XCTAssertEqual(first, firstLineIndent(storage, "- one"), accuracy: 0.01)
+      XCTAssertEqual(
+        headIndent(storage, at: empty), headIndent(storage, at: index(of: "one", in: md)),
+        accuracy: 0.01)
+    }
+  }
+
   func testNestedMarkerColumnStartsAtParentText() {
     let md = "- parent\n  - child\n"
     let storage = styled(md)
