@@ -58,6 +58,10 @@ final class MarkdownHighlighter: NSObject {
   /// By `didProcessEditing` the range has been widened to whole paragraphs.
   private var touchedRange: NSRange?
 
+  /// Paragraphs given a list item indent during the current restyle. They
+  /// can extend past the restyled ranges, and are aligned with them.
+  var indentedParagraphs: [NSRange] = []
+
   /// When true, `applyEdit` and `runFullParse` print timings.
   var debugTiming = false
 
@@ -255,10 +259,15 @@ final class MarkdownHighlighter: NSObject {
     for range in ranges where range.length > 0 {
       storage.setAttributes(TextStyle.body.attributes, range: range)
     }
+    indentedParagraphs = []
     styleBlock(root, in: storage, source: source, targets: ranges, phase: .block)
+    indentEmptyMarkers(in: ranges, root: root, source: source, storage: storage)
+    // Item indents are applied to whole items, which can reach past `ranges`.
+    alignListContinuations(in: ranges + indentedParagraphs, source: source, storage: storage)
+    indentedParagraphs = []
     stampBlockBase(ranges: ranges, source: source, in: storage)
     styleBlock(root, in: storage, source: source, targets: ranges, phase: .inline)
-    tagEmptyBullets(in: ranges, root: root, source: source, storage: storage)
+    tagEmptyMarkers(in: ranges, root: root, source: source, storage: storage)
   }
 
   /// Records each paragraph's block attributes as `.blockBase`, so the

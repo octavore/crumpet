@@ -51,7 +51,7 @@ extension MarkdownHighlighter {
       root, in: storage, source: source, targets: [para], base: content.location, phase: .inline)
     // The local tree misses an empty item below another item's text, such as
     // the one Return opens under a nested item.
-    tagEmptyBullets(in: [para], root: nil, source: source, storage: storage)
+    tagEmptyMarkers(in: [para], root: nil, source: source, storage: storage)
     return para
   }
 

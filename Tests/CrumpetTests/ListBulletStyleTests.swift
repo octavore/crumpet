@@ -155,6 +155,30 @@
       }
     }
 
+    /// Return then Tab under an item indents the empty nested bullet like the
+    /// nested item it becomes once it has text.
+    func testEmptyNestedBulletAfterTabIsIndentedLikeNestedItem() {
+      let tv = makeStack("- Toggle\n- Change\n- Customize\n")
+      let coord = coordinator(tv)
+      tv.delegate = coord
+      coord.listIndent = 4
+      coord.applyListBulletStyle(.disc)
+      let storage = tv.textStorage!
+      func style() -> NSParagraphStyle {
+        storage.attribute(.paragraphStyle, at: 18, effectiveRange: nil) as! NSParagraphStyle
+      }
+      tv.setSelectedRange(NSRange(location: 17, length: 0))
+      XCTAssertTrue(coord.handleListNewline())
+      XCTAssertTrue(coord.shiftListIndent(outdent: false))
+      coord.highlighter.flushPendingParse(storage)
+      let empty = style()
+      tv.insertText("1", replacementRange: tv.selectedRange())
+      coord.highlighter.flushPendingParse(storage)
+      let filled = style()
+      XCTAssertEqual(empty.headIndent, filled.headIndent, accuracy: 0.01)
+      XCTAssertEqual(empty.firstLineHeadIndent, filled.firstLineHeadIndent, accuracy: 0.01)
+    }
+
     /// Going back to `.asTyped` strips the scaled font again, also without an
     /// edit.
     func testReturningToAsTypedRestoresTheMarkerFont() {

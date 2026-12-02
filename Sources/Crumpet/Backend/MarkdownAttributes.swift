@@ -17,6 +17,11 @@ extension NSAttributedString.Key {
   /// selects.
   static let listBulletMarker = NSAttributedString.Key("CrumpetListBulletMarker")
 
+  /// Marks a list item line other than the marker line. The value is the
+  /// item content column in characters. Leading whitespace up to that column
+  /// is drawn within the item hanging indent.
+  static let listContinuation = NSAttributedString.Key("CrumpetListContinuation")
+
   /// Covers a whole image, drawn as a chip while its syntax is concealed. The
   /// value is a token unique to the image.
   static let imageChip = NSAttributedString.Key("CrumpetImageChip")

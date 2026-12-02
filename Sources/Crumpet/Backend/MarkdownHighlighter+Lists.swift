@@ -43,54 +43,121 @@ extension MarkdownHighlighter {
       break
     }
     let lineStart = source.lineRange(for: NSRange(location: range.location, length: 0)).location
+    guard
+      let (indent, padding) = itemIndent(
+        lineStart: lineStart, contentStart: contentStart,
+        marker: renderedMarker(node, in: source, base: base), source: source,
+        widestMarker: widestMarker, parentTextIndent: parentTextIndent)
+    else { return nil }
+    applyItemIndent(
+      indent, padding: padding, contentColumn: contentStart - lineStart, itemRange: range,
+      markerLine: range.location, in: storage, source: source)
+    return indent
+  }
+
+  /// Text indent of a list item and the padding of its marker line. The
+  /// marker line runs from `lineStart` to `contentStart`. Nil if that run is
+  /// empty.
+  private func itemIndent(
+    lineStart: Int, contentStart: Int, marker: (range: NSRange, width: CGFloat, kern: CGFloat)?,
+    source: NSString, widestMarker: Int, parentTextIndent: CGFloat?
+  ) -> (indent: CGFloat, padding: CGFloat)? {
     let prefixLength = max(0, contentStart - lineStart)
     guard prefixLength > 0 else { return nil }
 
     let bodyFont: [NSAttributedString.Key: Any] = [.font: TextStyle.body.font]
-    var indent = source.substring(with: NSRange(location: lineStart, length: prefixLength))
+    let width = source.substring(with: NSRange(location: lineStart, length: prefixLength))
       .size(withAttributes: bodyFont).width
-    var padding: CGFloat = 0
-    if let marker = renderedMarker(node, in: source, base: base),
-      marker.range.location >= lineStart, NSMaxRange(marker.range) <= contentStart
-    {
-      let leadingWidth = source.substring(
-        with: NSRange(location: lineStart, length: marker.range.location - lineStart)
-      ).size(withAttributes: bodyFont).width
-      let afterWidth = source.substring(
-        with: NSRange(
-          location: NSMaxRange(marker.range), length: contentStart - NSMaxRange(marker.range))
-      ).size(withAttributes: bodyFont).width
-      let natural = leadingWidth + marker.width + marker.kern + afterWidth
+    guard let marker, marker.range.location >= lineStart, NSMaxRange(marker.range) <= contentStart
+    else { return (width, 0) }
 
-      let digits = max(Self.reservedOrderedDigits, widestMarker - 1)
-      let tabular: [NSAttributedString.Key: Any] = [.font: Self.tabularBodyFont]
-      let column =
-        String(repeating: "0", count: digits).size(withAttributes: tabular).width
-        + max(".".size(withAttributes: tabular).width, ")".size(withAttributes: tabular).width)
-      let columnStart = parentTextIndent ?? leadingWidth
-      let aligned = columnStart + column + Self.orderedMarkerKern + afterWidth
-      padding = max(0, aligned - natural)
-      indent = natural + padding
-    }
+    let leadingWidth = source.substring(
+      with: NSRange(location: lineStart, length: marker.range.location - lineStart)
+    ).size(withAttributes: bodyFont).width
+    let afterWidth = source.substring(
+      with: NSRange(
+        location: NSMaxRange(marker.range), length: contentStart - NSMaxRange(marker.range))
+    ).size(withAttributes: bodyFont).width
+    let natural = leadingWidth + marker.width + marker.kern + afterWidth
 
+    let digits = max(Self.reservedOrderedDigits, widestMarker - 1)
+    let tabular: [NSAttributedString.Key: Any] = [.font: Self.tabularBodyFont]
+    let column =
+      String(repeating: "0", count: digits).size(withAttributes: tabular).width
+      + max(".".size(withAttributes: tabular).width, ")".size(withAttributes: tabular).width)
+    let columnStart = parentTextIndent ?? leadingWidth
+    let aligned = columnStart + column + Self.orderedMarkerKern + afterWidth
+    let padding = max(0, aligned - natural)
+    return (natural + padding, padding)
+  }
+
+  /// Sets `indent` as the head indent of the paragraphs of `itemRange`, and
+  /// pads the first line of the paragraph at `markerLine` by `padding`. Other
+  /// lines are marked as continuation lines with `contentColumn`.
+  private func applyItemIndent(
+    _ indent: CGFloat, padding: CGFloat, contentColumn: Int, itemRange range: NSRange,
+    markerLine: Int, in storage: NSTextStorage, source: NSString
+  ) {
     let style = NSMutableParagraphStyle()
     style.setParagraphStyle(TextStyle.body.paragraphStyle)
     style.headIndent = indent
     // Attribute fixing applies each paragraph's first-character style to the
     // whole paragraph, so the style must start at the paragraph start, not at
     // a nested item's marker.
-    storage.addAttribute(.paragraphStyle, value: style, range: source.paragraphRange(for: range))
+    let paragraphs = source.paragraphRange(for: range)
+    storage.addAttribute(.paragraphStyle, value: style, range: paragraphs)
+    indentedParagraphs.append(paragraphs)
+    storage.addAttribute(.listContinuation, value: contentColumn, range: paragraphs)
 
-    // Only the marker line is padded. Continuation paragraphs are indented by
-    // their typed whitespace.
+    // Only the marker line is padded. `alignListContinuations` indents the
+    // continuation lines once their fonts are set.
+    let line = source.paragraphRange(for: NSRange(location: markerLine, length: 0))
+    storage.removeAttribute(.listContinuation, range: line)
     if padding > 0 {
       let markerStyle = NSMutableParagraphStyle()
       markerStyle.setParagraphStyle(style)
       markerStyle.firstLineHeadIndent += padding
-      let markerLine = source.paragraphRange(for: NSRange(location: range.location, length: 0))
-      storage.addAttribute(.paragraphStyle, value: markerStyle, range: markerLine)
+      storage.addAttribute(.paragraphStyle, value: markerStyle, range: line)
     }
-    return indent
+  }
+
+  /// Aligns the text of list continuation lines in `ranges` with the item
+  /// text. Leading whitespace up to the item content column is drawn within
+  /// the hanging indent. Further whitespace, such as the indent of code in
+  /// the item, is drawn after it. A line with less indentation than the item
+  /// content column is drawn at its typed indent. This covers lazy
+  /// continuation lines and blank lines.
+  /// Runs after block styling, since the
+  /// whitespace width depends on the line font.
+  func alignListContinuations(in ranges: [NSRange], source: NSString, storage: NSTextStorage) {
+    forEachLine(covering: ranges, in: source) { line in
+      guard
+        let column = storage.attribute(.listContinuation, at: line.location, effectiveRange: nil)
+          as? Int,
+        let style = storage.attribute(.paragraphStyle, at: line.location, effectiveRange: nil)
+          as? NSParagraphStyle
+      else { return }
+      var count = 0
+      while count < column, count < line.length,
+        isIndentation(source.character(at: line.location + count))
+      {
+        count += 1
+      }
+      let width = storage.attributedSubstring(from: NSRange(location: line.location, length: count))
+        .size().width
+      let aligned = NSMutableParagraphStyle()
+      aligned.setParagraphStyle(style)
+      if count < column {
+        // A lazy continuation line, or a blank line with less indent than the
+        // item text, is drawn at its typed indent, as if it were outside the
+        // item.
+        aligned.firstLineHeadIndent = 0
+        aligned.headIndent = width
+      } else {
+        aligned.firstLineHeadIndent = max(0, style.headIndent - width)
+      }
+      storage.addAttribute(.paragraphStyle, value: aligned, range: line)
+    }
   }
 
   /// Rendered marker of a list item: the typed range, the drawn width,
@@ -99,11 +166,25 @@ extension MarkdownHighlighter {
     _ node: Node, in source: NSString, base: Int
   ) -> (range: NSRange, width: CGFloat, kern: CGFloat)? {
     if let range = orderedMarker(node, in: source, base: base) {
-      let width = source.substring(with: range)
-        .size(withAttributes: [.font: Self.tabularBodyFont]).width
-      return (range, width, Self.orderedMarkerKern)
+      return renderedOrdered(range, in: source)
     }
     guard let range = unorderedBulletMarker(node, in: source, base: base) else { return nil }
+    return renderedBullet(range, in: source)
+  }
+
+  /// Rendered ordered marker at `range`: the drawn width and the trailing kern.
+  private func renderedOrdered(
+    _ range: NSRange, in source: NSString
+  ) -> (range: NSRange, width: CGFloat, kern: CGFloat) {
+    let width = source.substring(with: range)
+      .size(withAttributes: [.font: Self.tabularBodyFont]).width
+    return (range, width, Self.orderedMarkerKern)
+  }
+
+  /// Rendered bullet at `range`: the drawn width and the trailing kern.
+  private func renderedBullet(
+    _ range: NSRange, in source: NSString
+  ) -> (range: NSRange, width: CGFloat, kern: CGFloat) {
     let style = Typography.listBulletStyle
     guard let scalar = style.markerScalar else {
       let width = source.substring(with: range)
@@ -212,12 +293,17 @@ extension MarkdownHighlighter {
     if let bulletRange = unorderedBulletMarker(node, in: source, base: base) {
       tagBullet(bulletRange, in: storage)
     } else if let markerRange = orderedMarker(node, in: source, base: base) {
-      addColor(Typography.colorScheme.listBullet, to: markerRange, in: storage)
-      storage.addAttribute(.font, value: Self.tabularBodyFont, range: markerRange)
-      storage.addAttribute(
-        .kern, value: Self.orderedMarkerKern,
-        range: NSRange(location: NSMaxRange(markerRange) - 1, length: 1))
+      tagOrderedMarker(markerRange, in: storage)
     }
+  }
+
+  /// Applies the bullet color, tabular font, and kern to an ordered marker.
+  private func tagOrderedMarker(_ markerRange: NSRange, in storage: NSTextStorage) {
+    addColor(Typography.colorScheme.listBullet, to: markerRange, in: storage)
+    storage.addAttribute(.font, value: Self.tabularBodyFont, range: markerRange)
+    storage.addAttribute(
+      .kern, value: Self.orderedMarkerKern,
+      range: NSRange(location: NSMaxRange(markerRange) - 1, length: 1))
   }
 
   /// Body font with fixed-width digits, so item text aligns across numbers.
@@ -244,38 +330,146 @@ extension MarkdownHighlighter {
     #endif
   }
 
-  /// Tags the bullet of every empty unordered item (`- ` with only whitespace
+  /// Tags the marker of every empty item (`- ` or `1. ` with only whitespace
   /// after it) in `ranges`. An empty item cannot interrupt a paragraph, so an
   /// empty nested item under an item's text is not parsed as a `list_item`.
   /// Lines in a code block according to `root` are skipped. With no `root`,
   /// every line is checked.
-  func tagEmptyBullets(
+  func tagEmptyMarkers(
     in ranges: [NSRange], root: Node?, source: NSString, storage: NSTextStorage
   ) {
     forEachLine(covering: ranges, in: source) { line in
-      if let bullet = emptyBullet(in: line, source: source),
-        root.map({ !enclosedByCodeBlock($0, at: bullet) }) ?? true
-      {
-        tagBullet(NSRange(location: bullet, length: 1), in: storage)
+      guard let marker = emptyMarker(in: line, source: source),
+        root.map({ !enclosedByCodeBlock($0, at: marker.range.location) }) ?? true
+      else { return }
+      if marker.ordered {
+        tagOrderedMarker(marker.range, in: storage)
+      } else {
+        tagBullet(marker.range, in: storage)
       }
     }
   }
 
-  /// The bullet's offset if `line` is optional indentation, `-`, `*`, or `+`,
-  /// then only spaces or tabs.
-  private func emptyBullet(in line: NSRange, source: NSString) -> Int? {
+  /// Indents every empty item in `ranges` that `root` does not parse as a
+  /// list item, as a list item at that position would be indented. Lines in
+  /// a code block are skipped.
+  func indentEmptyMarkers(
+    in ranges: [NSRange], root: Node, source: NSString, storage: NSTextStorage
+  ) {
+    forEachLine(covering: ranges, in: source) { line in
+      guard let marker = emptyMarker(in: line, source: source),
+        !enclosedByCodeBlock(root, at: marker.range.location),
+        !isItemMarker(root, at: marker.range.location)
+      else { return }
+      let parentTextIndent = parentItemTextIndent(
+        above: line, column: marker.range.location - line.location, root: root, source: source,
+        storage: storage)
+      let rendered =
+        marker.ordered
+        ? renderedOrdered(marker.range, in: source) : renderedBullet(marker.range, in: source)
+      // A lone ordered item reserves the same digits as a list of one item.
+      let widest = marker.ordered ? max(marker.range.length, Self.reservedOrderedDigits + 1) : 0
+      // The content starts after the marker and one space, as it does once
+      // the item has text.
+      let contentStart = NSMaxRange(marker.range) + 1
+      guard
+        let (indent, padding) = itemIndent(
+          lineStart: line.location, contentStart: contentStart, marker: rendered,
+          source: source, widestMarker: widest, parentTextIndent: parentTextIndent)
+      else { return }
+      applyItemIndent(
+        indent, padding: padding, contentColumn: contentStart - line.location, itemRange: line,
+        markerLine: line.location, in: storage, source: source)
+    }
+  }
+
+  /// Text indent of the list item that encloses an item whose marker is at
+  /// `column` characters into `line`. The parent is the nearest item line
+  /// above with its marker at a smaller column. Its head indent is the parent
+  /// text indent. Nil if a line at column 0 that is not a list item comes
+  /// first. Blank lines and lines in a code block are skipped.
+  private func parentItemTextIndent(
+    above line: NSRange, column: Int, root: Node, source: NSString, storage: NSTextStorage
+  ) -> CGFloat? {
+    var location = line.location
+    while location > 0 {
+      let above = source.paragraphRange(for: NSRange(location: location - 1, length: 0))
+      location = above.location
+      if let marker = listMarker(in: above, source: source) {
+        guard marker.range.location - above.location < column,
+          !enclosedByCodeBlock(root, at: marker.range.location)
+        else { continue }
+        let style =
+          storage.attribute(.paragraphStyle, at: above.location, effectiveRange: nil)
+          as? NSParagraphStyle
+        return style.flatMap { $0.headIndent > 0 ? $0.headIndent : nil }
+      }
+      guard above.length > 0 else { continue }
+      let first = source.character(at: above.location)
+      if !isIndentation(first), !isNewline(first), !enclosedByCodeBlock(root, at: above.location) {
+        return nil
+      }
+    }
+    return nil
+  }
+
+  /// Whether the character at `offset` is part of the marker of a list item
+  /// in `root`. A marker the parser could not place in an item is not.
+  private func isItemMarker(_ root: Node, at offset: Int) -> Bool {
+    let byte = UInt32(offset * 2)
+    var node = root.descendant(in: byte..<byte)
+    while let current = node {
+      if (current.nodeType ?? "").hasPrefix("list_marker") {
+        return current.parent?.nodeType == "list_item"
+      }
+      node = current.parent
+    }
+    return false
+  }
+
+  /// The marker range of `line` if it is optional indentation, a bullet
+  /// (`-`, `*`, `+`) or an ordered marker (`1.`, `1)`), then only spaces or
+  /// tabs, with at least one.
+  private func emptyMarker(in line: NSRange, source: NSString) -> (range: NSRange, ordered: Bool)? {
+    guard let marker = listMarker(in: line, source: source) else { return nil }
+    let end = line.location + line.length
+    var index = NSMaxRange(marker.range)
+    guard index < end, isIndentation(source.character(at: index)) else { return nil }
+    while index < end, isIndentation(source.character(at: index)) { index += 1 }
+    guard index == end || isNewline(source.character(at: index)) else { return nil }
+    return marker
+  }
+
+  /// The marker range of `line` if it is optional indentation, then a bullet
+  /// (`-`, `*`, `+`) or an ordered marker (`1.`, `1)`), then a space, a tab,
+  /// or the line end.
+  private func listMarker(in line: NSRange, source: NSString) -> (range: NSRange, ordered: Bool)? {
     var index = line.location
     let end = line.location + line.length
     while index < end, isIndentation(source.character(at: index)) { index += 1 }
-    guard index + 1 < end else { return nil }
-    let bullet = source.character(at: index)
-    guard bullet == 0x2D || bullet == 0x2A || bullet == 0x2B,  // - * +
-      isIndentation(source.character(at: index + 1))
+    let start = index
+    guard index < end else { return nil }
+    let first = source.character(at: index)
+    let ordered: Bool
+    if first == 0x2D || first == 0x2A || first == 0x2B {  // - * +
+      index += 1
+      ordered = false
+    } else {
+      // Up to nine digits, then `.` or `)`.
+      while index < end, index - start < 9, (0x30...0x39).contains(source.character(at: index)) {
+        index += 1
+      }
+      guard index > start, index < end,
+        source.character(at: index) == 0x2E || source.character(at: index) == 0x29
+      else { return nil }
+      index += 1
+      ordered = true
+    }
+    guard
+      index == end || isIndentation(source.character(at: index))
+        || isNewline(source.character(at: index))
     else { return nil }
-    var rest = index + 1
-    while rest < end, isIndentation(source.character(at: rest)) { rest += 1 }
-    guard rest == end || isNewline(source.character(at: rest)) else { return nil }
-    return index
+    return (NSRange(location: start, length: index - start), ordered)
   }
 
   /// Applies the bullet tag, color, font, baseline offset, and kern.

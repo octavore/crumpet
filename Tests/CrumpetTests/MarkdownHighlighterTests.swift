@@ -62,6 +62,92 @@ final class MarkdownHighlighterTests: XCTestCase {
       "a list item followed by an empty nested bullet should stay body text")
   }
 
+  /// A continuation paragraph of a list item is drawn aligned with the item
+  /// text. Its typed indent up to the content column is drawn within the
+  /// hanging indent.
+  func testContinuationParagraphAlignsWithItemText() {
+    let storage = styled("- p\n- a\n\n  more\n")
+    let item = paragraphStyle(storage, at: 4)
+    let more = paragraphStyle(storage, at: 9)
+    let spaces = "  ".size(withAttributes: [.font: TextStyle.body.font]).width
+    XCTAssertEqual(more.headIndent, item.headIndent, accuracy: 0.01)
+    XCTAssertEqual(more.firstLineHeadIndent + spaces, item.headIndent, accuracy: 0.01)
+  }
+
+  /// A lazy continuation line is drawn at its typed indent, not aligned with
+  /// the item text.
+  func testLazyContinuationLineIsNotIndented() {
+    let storage = styled("- p\nlazy\n")
+    let lazy = paragraphStyle(storage, at: 4)
+    XCTAssertEqual(lazy.firstLineHeadIndent, 0, accuracy: 0.01)
+    XCTAssertEqual(lazy.headIndent, 0, accuracy: 0.01)
+
+    let nested = styled("- a\n  - b\n  lazy\n")
+    let line = paragraphStyle(nested, at: 10)
+    let spaces = "  ".size(withAttributes: [.font: TextStyle.body.font]).width
+    XCTAssertEqual(line.firstLineHeadIndent, 0, accuracy: 0.01)
+    XCTAssertEqual(line.headIndent, spaces, accuracy: 0.01)
+  }
+
+  /// Editing a later item keeps the continuation lines of an earlier item
+  /// aligned. The item indent is applied to the whole enclosing item, which
+  /// reaches past the restyled range.
+  func testEditingLaterItemKeepsEarlierContinuationAligned() {
+    let doc = "asdfads\n- asdf\n  - asdf\n    asdf\n  - asdf\n    asdf"
+    let expected = paragraphStyle(styled(doc), at: 24)
+    let actual = paragraphStyle(typed(doc), at: 24)
+    XCTAssertEqual(actual.firstLineHeadIndent, expected.firstLineHeadIndent, accuracy: 0.01)
+    XCTAssertEqual(actual.headIndent, expected.headIndent, accuracy: 0.01)
+  }
+
+  /// Whitespace past the content column of an item stays visible, so code in
+  /// an item is drawn at its indent past the item text.
+  func testIndentedCodeInItemKeepsExtraIndent() {
+    let storage = styled("- a\n\n      code\n")
+    let item = paragraphStyle(storage, at: 0)
+    let code = paragraphStyle(storage, at: 5)
+    let prefix = storage.attributedSubstring(from: NSRange(location: 5, length: 2)).size().width
+    XCTAssertEqual(code.firstLineHeadIndent + prefix, item.headIndent, accuracy: 0.01)
+  }
+
+  /// An empty item is indented like the item it becomes once it has text.
+  /// The parser does not see these empty items as list items. An empty
+  /// sibling at the document end and an empty nested bullet parse as text of
+  /// the item above. An empty nested ordered item parses as an error node. An
+  /// empty ordered marker is also colored and kerned.
+  func testEmptyItemIsStyledLikeFilledItem() {
+    let cases: [(before: String, marker: String, after: String)] = [
+      ("- p\n  - x\n  ", "- ", ""),
+      ("1. p\n   1. x\n   ", "2. ", ""),
+      ("- p\n  1. x\n  ", "2. ", ""),
+      ("- Toggle bold\n  ", "- ", "\n- Change\n"),
+      ("- Toggle bold\n    ", "- ", "\n- Change\n"),
+      ("1. sdf\n   ", "3. ", ""),
+      ("1. sdf\n   2. two\n      ", "3. ", ""),
+    ]
+    for (before, marker, after) in cases {
+      let empty = styled(before + marker + after)
+      let filled = styled(before + marker + "x" + after)
+      let markerStart = (before as NSString).length
+      let line = (before as NSString).lineRange(for: NSRange(location: markerStart, length: 0))
+        .location
+      let emptyStyle = paragraphStyle(empty, at: line)
+      let filledStyle = paragraphStyle(filled, at: line)
+      XCTAssertEqual(emptyStyle.headIndent, filledStyle.headIndent, accuracy: 0.01, before)
+      XCTAssertEqual(
+        emptyStyle.firstLineHeadIndent, filledStyle.firstLineHeadIndent, accuracy: 0.01, before)
+      if marker.first?.isNumber == true {
+        let delimiter = markerStart + (marker as NSString).length - 2
+        XCTAssertNotNil(empty.attribute(.kern, at: delimiter, effectiveRange: nil), before)
+      }
+    }
+  }
+
+  private func paragraphStyle(_ storage: NSTextStorage, at location: Int) -> NSParagraphStyle {
+    storage.attribute(.paragraphStyle, at: location, effectiveRange: nil) as? NSParagraphStyle
+      ?? NSParagraphStyle.default
+  }
+
   private func font(_ storage: NSTextStorage, at location: Int) -> PlatformFont {
     let value = storage.attribute(.font, at: location, effectiveRange: nil)
     return value as? PlatformFont ?? TextStyle.body.font
@@ -163,13 +249,20 @@ final class MarkdownHighlighterTests: XCTestCase {
     }
   }
 
+  /// The marker padding applies to the marker line only. A continuation
+  /// paragraph is aligned with the item text instead.
   func testOrderedMarkerPaddingOnlyOnMarkerLine() {
     var md = ""
     for n in 1...9 { md += "\(n). item \(n)\n" }
     md += "\n   continued\n\n10. item 10\n"
     let storage = styled(md)
     XCTAssertGreaterThan(firstLineIndent(storage, "9. item"), 0)
-    XCTAssertEqual(firstLineIndent(storage, "continued"), 0, accuracy: 0.01)
+    let at = (storage.string as NSString).range(of: "   continued").location
+    let item = paragraphStyle(
+      storage, at: (storage.string as NSString).range(of: "9. item").location)
+    let spaces = "   ".size(withAttributes: [.font: TextStyle.body.font]).width
+    XCTAssertEqual(firstLineIndent(storage, "continued") + spaces, item.headIndent, accuracy: 0.01)
+    XCTAssertEqual(paragraphStyle(storage, at: at).headIndent, item.headIndent, accuracy: 0.01)
   }
 
   func testTypingTenthItemDoesNotShiftEarlierItems() {
