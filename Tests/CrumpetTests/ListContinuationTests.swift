@@ -78,23 +78,76 @@ final class ListContinuationTests: XCTestCase {
       XCTAssertEqual(pressReturn("- [x] done").text, "- [x] done\n- [ ] ")
     }
 
-    /// Enter on an empty item ends the list: the marker is removed.
+    /// Enter on an empty item with no item above ends the list: the marker is
+    /// removed.
     func testEmptyItemEndsList() {
       let r = pressReturn("- ")
       XCTAssertTrue(r.handled)
       XCTAssertEqual(r.text, "")
       XCTAssertEqual(r.caret, 0)
-    }
-
-    func testEmptyOrderedItemEndsList() {
       XCTAssertEqual(pressReturn("1. ").text, "")
     }
 
-    func testEmptyItemAfterContentEndsListOnlyForEmptyLine() {
-      // Second line is an empty bullet; Enter there removes just that marker.
-      let r = pressReturn("- one\n- ", caret: 8)
-      XCTAssertEqual(r.text, "- one\n")
-      XCTAssertEqual(r.caret, 6)
+    /// Enter on an empty item under another item replaces the marker with the
+    /// paragraph indent of the item above at the same level.
+    func testEmptyItemOpensParagraphOfItemAbove() {
+      let r = pressReturn("- one\n- ")
+      XCTAssertEqual(r.text, "- one\n  ")
+      XCTAssertEqual(r.caret, 8)
+      XCTAssertEqual(pressReturn("- a\n  - b\n  - ").text, "- a\n  - b\n    ")
+      XCTAssertEqual(pressReturn("- a\n  - b\n- ").text, "- a\n  - b\n  ")
+    }
+
+    /// Presses Return repeatedly from the end of `text`, as the text view
+    /// would, and returns the text after each press.
+    private func pressReturns(_ count: Int, after text: String) -> [String] {
+      let (coord, tv) = makeEditor(text)
+      return (0..<count).map { _ in
+        if !coord.handleListNewline() { tv.insertNewline(nil) }
+        return tv.string
+      }
+    }
+
+    /// Return opens an item, then a paragraph of the item, then leaves the
+    /// list. On a paragraph line of an item, Return keeps the line indent,
+    /// then leaves the list.
+    func testReturnSequenceLeavesItemStepByStep() {
+      XCTAssertEqual(pressReturns(3, after: "- p"), ["- p\n- ", "- p\n  ", "- p\n"])
+      XCTAssertEqual(
+        pressReturns(3, after: "1. p"), ["1. p\n2. ", "1. p\n   ", "1. p\n"])
+      XCTAssertEqual(pressReturns(2, after: "- a\n  more"), ["- a\n  more\n  ", "- a\n  more\n"])
+      XCTAssertEqual(
+        pressReturns(2, after: "- a\n\n  para"), ["- a\n\n  para\n  ", "- a\n\n  para\n"])
+    }
+
+    /// After Return leaves the item, the caret is drawn at column 0 before any
+    /// text is typed, at the document end and before more text.
+    func testCaretIsNotIndentedAfterLeavingItem() {
+      for text in ["- p", "- p\n\nmore"] {
+        let (coord, tv) = makeEditor(text, caret: 3)
+        tv.frame = NSRect(x: 0, y: 0, width: 400, height: 400)
+        for _ in 0..<3 { XCTAssertTrue(coord.handleListNewline(), text) }
+        let storage = tv.textStorage!
+        let lm = tv.layoutManager!
+        lm.ensureLayout(for: tv.textContainer!)
+        let caret = tv.selectedRange().location
+        XCTAssertEqual(caret, 4, text)
+        if caret == storage.length {
+          XCTAssertEqual(lm.extraLineFragmentUsedRect.minX, 0, accuracy: 0.01, text)
+        } else {
+          // Compared with the unindented line `more`, since glyph locations
+          // include the line fragment padding.
+          let x = { lm.location(forGlyphAt: lm.glyphIndexForCharacter(at: $0)).x }
+          XCTAssertEqual(x(caret), x(storage.length - 4), accuracy: 0.01, text)
+        }
+      }
+    }
+
+    /// Indented lines that are not in a list item get the default newline.
+    func testReturnOnIndentedLineOutsideListNotHandled() {
+      XCTAssertFalse(pressReturn("    code").handled)
+      XCTAssertFalse(pressReturn("- a\n\npara\n\n  x").handled)
+      XCTAssertFalse(pressReturn("  ").handled)
     }
 
     /// A non-list line is left to the text view's own newline handling.
@@ -181,30 +234,160 @@ final class ListContinuationTests: XCTestCase {
       return (handled, tv.string, tv.selectedRange())
     }
 
+    /// Presses Tab, or Shift-Tab if `outdent`, with the caret at `|` in
+    /// `text`, and returns the resulting text.
+    private func tab(_ text: String, outdent: Bool = false) -> String {
+      let caret = (text as NSString).range(of: "|").location
+      precondition(caret != NSNotFound, "no caret in \(text)")
+      return shift(text.replacingOccurrences(of: "|", with: ""), caret: caret, outdent: outdent)
+        .text
+    }
+
+    /// Tab nests an item under the item above, one level only. The first item
+    /// has no item above and is left unchanged.
     func testTabIndentsListItem() {
-      let r = shift("- item", outdent: false)
+      let r = shift("- p\n- item", caret: 10, outdent: false)
       XCTAssertTrue(r.handled)
-      XCTAssertEqual(r.text, "  - item")
-      XCTAssertEqual(r.selection, NSRange(location: 8, length: 0))
+      XCTAssertEqual(r.text, "- p\n  - item")
+      XCTAssertEqual(r.selection, NSRange(location: 12, length: 0))
+
+      let second = shift(r.text, caret: r.selection.location, outdent: false)
+      XCTAssertTrue(second.handled)
+      XCTAssertEqual(second.text, "- p\n  - item")
+
+      let first = shift("- item", caret: 6, outdent: false)
+      XCTAssertTrue(first.handled)
+      XCTAssertEqual(first.text, "- item")
+    }
+
+    /// The child must reach the parent's content column to nest in Markdown.
+    func testTabReachesParentContentColumn() {
+      XCTAssertEqual(
+        shift("-   p\n- a", caret: 9, outdent: false).text, "-   p\n    - a")
+      XCTAssertEqual(shift("1. p\n- a", caret: 8, outdent: false).text, "1. p\n   - a")
+    }
+
+    func testTabIndentsUnderIndentedParent() {
+      let r = shift("- p\n  - a\n  - b", caret: 15, outdent: false)
+      XCTAssertEqual(r.text, "- p\n  - a\n    - b")
+    }
+
+    func testTabIndentsSelectedItemsTogetherUnderParent() {
+      let r = shift(
+        "- p\n- a\n  - c\n- b", selection: NSRange(location: 4, length: 13), outdent: false)
+      XCTAssertEqual(r.text, "- p\n  - a\n    - c\n  - b")
     }
 
     /// The bullet keeps its rendered marker tag after being indented, and the
     /// inserted spaces do not inherit it.
     func testTabKeepsBulletMarkerTag() {
-      for text in ["- item", "- a\n- b"] {
-        let (coord, tv) = makeEditor(text, caret: 0)
-        coord.listIndent = 2
-        XCTAssertTrue(coord.shiftListIndent(outdent: false))
-        let storage = tv.textStorage!
-        coord.highlighter.flushPendingParse(storage)
-        XCTAssertNil(storage.attribute(.listBulletMarker, at: 0, effectiveRange: nil))
-        XCTAssertNil(storage.attribute(.listBulletMarker, at: 1, effectiveRange: nil))
-        XCTAssertNotNil(storage.attribute(.listBulletMarker, at: 2, effectiveRange: nil), text)
+      let text = "- a\n- b"
+      let (coord, tv) = makeEditor(text, caret: 4)
+      coord.listIndent = 2
+      XCTAssertTrue(coord.shiftListIndent(outdent: false))
+      let storage = tv.textStorage!
+      coord.highlighter.flushPendingParse(storage)
+      XCTAssertNil(storage.attribute(.listBulletMarker, at: 4, effectiveRange: nil))
+      XCTAssertNil(storage.attribute(.listBulletMarker, at: 5, effectiveRange: nil))
+      XCTAssertNotNil(storage.attribute(.listBulletMarker, at: 6, effectiveRange: nil), text)
+    }
+
+    /// An indent past `Typography.listIndentRange` is clamped, so the child
+    /// still nests in Markdown and keeps its bullet tag.
+    func testTabClampsLargeIndent() {
+      let (coord, tv) = makeEditor("- p\n- ", caret: 6)
+      tv.delegate = coord
+      coord.listIndent = 7
+      XCTAssertTrue(coord.shiftListIndent(outdent: false))
+      tv.insertText("h", replacementRange: tv.selectedRange())
+      let storage = tv.textStorage!
+      coord.highlighter.flushPendingParse(storage)
+      XCTAssertEqual(tv.string, "- p\n    - h")
+      XCTAssertNotNil(storage.attribute(.listBulletMarker, at: 8, effectiveRange: nil))
+    }
+
+    func testTabRestartsNumberingOfOrderedChild() {
+      let r = shift("1. 123\n2. 123", caret: 13, outdent: false)
+      XCTAssertEqual(r.text, "1. 123\n   1. 123")
+      XCTAssertEqual(r.selection, NSRange(location: 16, length: 0))
+      XCTAssertEqual(shift("10. p\n11. a", caret: 11, outdent: false).text, "10. p\n    1. a")
+      XCTAssertEqual(shift("- p\n3) a", caret: 8, outdent: false).text, "- p\n  1) a")
+    }
+
+    func testTabContinuesNumberingOfNestedList() {
+      XCTAssertEqual(
+        shift("1. p\n   1. a\n2. b", caret: 17, outdent: false).text, "1. p\n   1. a\n   2. b")
+      XCTAssertEqual(
+        shift("1. p\n2. a\n3. b", selection: NSRange(location: 5, length: 9), outdent: false).text,
+        "1. p\n   1. a\n   2. b")
+    }
+
+    /// Shift-Tab moves the lines nested under the item with it, so they stay nested.
+    func testShiftTabMovesNestedLines() {
+      let r = shift("- p\n    - a\n        - b\n- c", caret: 11, outdent: true, indent: 4)
+      XCTAssertEqual(r.text, "- p\n- a\n    - b\n- c")
+      XCTAssertEqual(r.selection, NSRange(location: 7, length: 0))
+    }
+
+    /// Shift-Tab on a selected nested list dedents the nested items, even if
+    /// the top item is already at column 0.
+    func testShiftTabDedentsSelectedNestedItems() {
+      let text = "- a\n  - b\n    - c"
+      let r = shift(text, selection: NSRange(location: 0, length: 17), outdent: true)
+      XCTAssertEqual(r.text, "- a\n- b\n  - c")
+    }
+
+    /// A heading, fence, thematic break, or paragraph at column 0 ends the
+    /// list above it, with or without a blank line before it. The first item
+    /// after it is not indented under an item of that list.
+    func testTabDoesNotNestAcrossListEnd() {
+      for separator in ["# Heading", "```", "---", "para", "\npara\n"] {
+        let text = "- x\n\(separator)\n- a"
+        XCTAssertEqual(tab(text + "|"), text, separator)
       }
     }
 
+    func testTabMovesNestedLines() {
+      let r = shift("- p\n- a\n  - b\n  text\n- c", caret: 7, outdent: false)
+      XCTAssertEqual(r.text, "- p\n  - a\n    - b\n    text\n- c")
+      XCTAssertEqual(r.selection, NSRange(location: 9, length: 0))
+    }
+
+    /// Paragraphs and code of the item after blank lines move with it.
+    func testShiftMovesItemParagraphsAfterBlankLines() {
+      XCTAssertEqual(
+        tab("- p\n- a|\n\n  one\n\n  two\n- c"), "- p\n  - a\n\n    one\n\n    two\n- c")
+      XCTAssertEqual(tab("- p\n- a|\n\n      code\n- c"), "- p\n  - a\n\n        code\n- c")
+      XCTAssertEqual(
+        tab("- p\n- a|\n  - b\n\n    para\n\n- c"), "- p\n  - a\n    - b\n\n      para\n\n- c")
+      XCTAssertEqual(tab("- p\n  - a|\n\n    para\n- c", outdent: true), "- p\n- a\n\n  para\n- c")
+      XCTAssertEqual(
+        tab("- p\n  - a|\n\n    para\n\n    - b\n\n      bpara", outdent: true),
+        "- p\n- a\n\n  para\n\n  - b\n\n    bpara")
+    }
+
+    /// Lines that do not reach the item content column are not part of the
+    /// item and are left alone, with or without a blank line before them.
+    /// Trailing blank lines are left alone too.
+    func testTabLeavesLinesOutsideItem() {
+      for rest in ["\n\nplain", "\n\n plain", "\n\n- b", "\n\n", "\nq", "\n q"] {
+        XCTAssertEqual(tab("- p\n- a|" + rest), "- p\n  - a" + rest, rest)
+      }
+    }
+
+    /// An item after a blank line in a loose list nests under the item above.
+    func testTabIndentsItemInLooseList() {
+      XCTAssertEqual(shift("- a\n\n- b", outdent: false).text, "- a\n\n  - b")
+      XCTAssertEqual(shift("1. a\n\n2. b", outdent: false).text, "1. a\n\n   1. b")
+      XCTAssertEqual(shift("- a\n\n  para\n\n- b", outdent: false).text, "- a\n\n  para\n\n  - b")
+      XCTAssertEqual(shift("- a\n\n  para\n- b", outdent: false).text, "- a\n\n  para\n  - b")
+      XCTAssertEqual(
+        shift("1. p\n\n   1. a\n\n2. b", outdent: false).text, "1. p\n\n   1. a\n\n   2. b")
+    }
+
     func testTabUsesConfiguredIndent() {
-      XCTAssertEqual(shift("1. item", outdent: false, indent: 4).text, "    1. item")
+      XCTAssertEqual(
+        shift("- p\n1. item", caret: 11, outdent: false, indent: 4).text, "- p\n    1. item")
     }
 
     func testShiftTabDedents() {
@@ -235,15 +418,15 @@ final class ListContinuationTests: XCTestCase {
     }
 
     func testTabIndentsEverySelectedListLine() {
-      let text = "- a\n- b\nplain\n- c"
-      let r = shift(text, selection: NSRange(location: 0, length: 12), outdent: false)
-      XCTAssertEqual(r.text, "  - a\n  - b\nplain\n- c")
-      XCTAssertEqual(r.selection, NSRange(location: 2, length: 14))
+      let text = "- p\n- a\n- b\nplain\n- c"
+      let r = shift(text, selection: NSRange(location: 4, length: 12), outdent: false)
+      XCTAssertEqual(r.text, "- p\n  - a\n  - b\nplain\n- c")
+      XCTAssertEqual(r.selection, NSRange(location: 6, length: 14))
     }
 
     func testSelectionEndingAtLineStartExcludesThatLine() {
-      let r = shift("- a\n- b", selection: NSRange(location: 0, length: 4), outdent: false)
-      XCTAssertEqual(r.text, "  - a\n- b")
+      let r = shift("- p\n- a\n- b", selection: NSRange(location: 4, length: 4), outdent: false)
+      XCTAssertEqual(r.text, "- p\n  - a\n- b")
     }
   #endif
 }

@@ -606,10 +606,13 @@ struct TextViewEditor: PlatformViewRepresentable {
     }
 
     /// If the caret sits in a list item, handles Enter itself and returns true.
-    /// On an empty item it drops the marker so the list ends; otherwise it splits
+    /// On an empty item under another item it replaces the marker with the
+    /// paragraph indent of that item. On an empty item with no item above it
+    /// drops the marker so the list ends. Otherwise it splits
     /// the line and opens the next item with a fresh marker (the number bumped for
-    /// an ordered list). Returns false for a non-list line, letting the text view
-    /// insert an ordinary newline.
+    /// an ordered list). On a paragraph line of a list item it keeps the line
+    /// indent. Returns false for any other line, letting the text view insert
+    /// an ordinary newline.
     func handleListNewline() -> Bool {
       guard let tv = textView, let storage = tv.optionalTextStorage else { return false }
       let str = storage.mutableString
@@ -623,18 +626,81 @@ struct TextViewEditor: PlatformViewRepresentable {
       }
       let line =
         str.substring(with: NSRange(location: para.location, length: lineLength)) as NSString
-      guard let prefix = parseListPrefix(line) else { return false }
+      guard let prefix = parseListPrefix(line) else {
+        return continueItemParagraph(line, at: para.location, selection: sel, in: str)
+      }
 
       if prefix.contentEmpty {
-        // Enter on an empty item ends the list: remove the marker, leaving a blank
-        // line with the caret where the marker was.
+        // Enter on an empty item under another item opens a paragraph of that
+        // item: the marker is replaced by spaces up to its content column.
+        // With no item above, the list ends: the marker is removed, leaving a
+        // blank line with the caret where the marker was.
+        let tab = clampedListIndent
+        let column = leadingColumn(of: line as String, tab: tab)
+        let owner = enclosingLevels(above: para.location, in: str, tab: tab)
+          .last { $0.indent <= column }
+        let replacement = String(repeating: " ", count: owner?.content ?? 0)
         replaceText(
-          "", in: NSRange(location: para.location, length: prefix.length),
-          thenSelect: NSRange(location: para.location, length: 0))
+          replacement, in: NSRange(location: para.location, length: lineLength),
+          thenSelect: NSRange(location: para.location + (replacement as NSString).length, length: 0)
+        )
+        if owner == nil { resetTypingAttributes() }
         return true
       }
 
       let insert = "\n" + prefix.continuation
+      replaceText(
+        insert, in: sel,
+        thenSelect: NSRange(location: sel.location + (insert as NSString).length, length: 0))
+      return true
+    }
+
+    /// Resets the typing attributes to the body style. Used after Return
+    /// leaves a list. The caret on an empty last line is drawn with the typing
+    /// attributes, and the text view copies them from the item line above.
+    private func resetTypingAttributes() {
+      textView?.typingAttributes = TextStyle.body.attributes
+    }
+
+    /// `listIndent` clamped to `Typography.listIndentRange`.
+    private var clampedListIndent: Int {
+      let range = Typography.listIndentRange
+      return min(max(listIndent, range.lowerBound), range.upperBound)
+    }
+
+    /// Handles Enter on a paragraph line of a list item. A line with text is
+    /// split at the selection, and the new line gets the same leading
+    /// whitespace, so it stays in the item. A line of only whitespace is
+    /// cleared, so the next text is outside the item. Returns false if the
+    /// line has no leading whitespace, the selection starts in the leading
+    /// whitespace of a line with text, or no list item above reaches the line
+    /// indent.
+    private func continueItemParagraph(
+      _ line: NSString, at lineStart: Int, selection sel: NSRange, in str: NSString
+    ) -> Bool {
+      var whitespace = 0
+      while whitespace < line.length,
+        line.character(at: whitespace) == 0x20 || line.character(at: whitespace) == 0x09
+      {
+        whitespace += 1
+      }
+      let blank = whitespace == line.length
+      guard whitespace > 0, NSMaxRange(sel) <= lineStart + line.length,
+        blank || sel.location >= lineStart + whitespace
+      else { return false }
+      let tab = clampedListIndent
+      let column = leadingColumn(of: line as String, tab: tab)
+      guard let item = enclosingLevels(above: lineStart, in: str, tab: tab).last,
+        item.content <= column
+      else { return false }
+      if blank {
+        replaceText(
+          "", in: NSRange(location: lineStart, length: line.length),
+          thenSelect: NSRange(location: lineStart, length: 0))
+        resetTypingAttributes()
+        return true
+      }
+      let insert = "\n" + line.substring(to: whitespace)
       replaceText(
         insert, in: sel,
         thenSelect: NSRange(location: sel.location + (insert as NSString).length, length: 0))
@@ -710,8 +776,16 @@ struct TextViewEditor: PlatformViewRepresentable {
     }
 
     /// Indents or dedents the list items in the selection by `listIndent`
-    /// spaces, as one edit. Lines that are not list items are left alone.
-    /// Dedent removes up to `listIndent` leading spaces, or one leading tab.
+    /// spaces, as one edit. Lines nested under a shifted item move with it,
+    /// including lines past the selection. A line is nested if it reaches the
+    /// item content column. Other lines are left alone.
+    /// Dedent removes up to `listIndent` columns of leading indentation.
+    /// Indent moves an item to the next deeper level among the list items that
+    /// enclose it, and continues the numbering of that level. With no deeper
+    /// level, the item becomes a child of the list item above, and an ordered
+    /// child is renumbered to 1. An item already deeper than the list item
+    /// above is not indented. `listIndent` is clamped to
+    /// `Typography.listIndentRange`.
     /// Returns false when no selected line is a list item, so the text view
     /// can apply its default Tab behavior.
     func shiftListIndent(outdent: Bool) -> Bool {
@@ -719,7 +793,7 @@ struct TextViewEditor: PlatformViewRepresentable {
       let str = storage.mutableString
       let sel = tv.selectedRange
       let block = str.paragraphRange(for: sel)
-      let pad = String(repeating: " ", count: max(1, listIndent))
+      let pad = String(repeating: " ", count: clampedListIndent)
 
       struct Line {
         let start: Int
@@ -730,6 +804,15 @@ struct TextViewEditor: PlatformViewRepresentable {
       var result = ""
       var anyList = false
       var pos = block.location
+      // End of the rewritten text. Grows past the selection to take in the
+      // lines nested under the last shifted item.
+      var end = NSMaxRange(block)
+      // List items that enclose the current line, outermost first. The last
+      // is the list item above the line.
+      var levels = enclosingLevels(above: block.location, in: str, tab: pad.count)
+      // Original indent and content columns of the last shifted list item, and
+      // the columns it moved. Lines nested under that item move with it.
+      var carry: (indent: Int, content: Int, shift: Int)?
       repeat {
         let range = str.paragraphRange(for: NSRange(location: pos, length: 0))
         var contentLength = range.length
@@ -738,34 +821,85 @@ struct TextViewEditor: PlatformViewRepresentable {
         }
         let text = str.substring(with: range)
         let content = str.substring(with: NSRange(location: range.location, length: contentLength))
-        var delta = 0
+        let column = leadingColumn(of: content, tab: pad.count)
+        let blank = isBlank(content)
+        // A line is nested under the shifted item if it reaches the item
+        // content column. Lazy continuation lines are not supported.
+        let nested = carry.map { !blank && column >= $0.content } ?? false
+        if pos >= end {
+          // A blank line past the selection is taken in only if a nested line follows it.
+          if blank, let carry,
+            let next = nextNonBlankColumn(after: NSMaxRange(range), in: str, tab: pad.count),
+            next >= carry.content
+          {
+            end = NSMaxRange(range)
+          } else {
+            guard nested else { break }
+            end = NSMaxRange(range)
+          }
+        }
         var out = text
-        if parseListPrefix(content as NSString) != nil {
+        if blank {
+          // Blank lines are left alone and do not end the carry.
+        } else if nested, let carry {
+          out = shifted(text, by: carry.shift, tab: pad.count)
+        } else if parseListPrefix(content as NSString) != nil {
           anyList = true
           if outdent {
-            let chars = Array(text.utf16)
-            var remove = 0
-            while remove < pad.count, remove < chars.count, chars[remove] == 0x20 { remove += 1 }
-            if remove == 0, chars.first == 0x09 { remove = 1 }
-            out = (text as NSString).substring(from: remove)
-            delta = -remove
-          } else {
-            out = pad + text
-            delta = pad.count
+            out = shifted(text, by: -pad.count, tab: pad.count)
+          } else if let previous = levels.last,
+            let current = columns(of: content, tab: pad.count), current.indent <= previous.indent
+          {
+            let target: Int
+            let number: Int?
+            if let sibling = levels.first(where: { $0.indent > current.indent }) {
+              // The item moves to the next deeper level and continues its numbering.
+              target = sibling.indent
+              number = sibling.number.map { $0 + 1 }
+            } else {
+              // The item becomes a child of the item above. It must reach the
+              // parent's content column, or it is not nested in Markdown. An
+              // ordered child starts a new list at 1.
+              target = max(current.indent + pad.count, previous.content)
+              number = 1
+            }
+            out = String(repeating: " ", count: target - current.indent) + text
+            if let number { out = renumbered(out, to: number) }
           }
+          // An item that did not move does not carry its nested lines, so
+          // selected nested items are still shifted on their own.
+          let moved = leadingColumn(of: out, tab: pad.count) - column
+          let contentColumn = columns(of: content, tab: pad.count)?.content ?? column
+          carry = moved == 0 ? nil : (column, contentColumn, moved)
+        } else {
+          carry = nil
+        }
+        let delta = (out as NSString).length - (text as NSString).length
+        if interruptsList(out) {
+          levels = []
+        } else if let columns = columns(of: out, tab: pad.count) {
+          levels.removeAll { $0.indent >= columns.indent }
+          levels.append(
+            ListLevel(
+              indent: columns.indent, content: columns.content, number: orderedNumber(of: out)))
+        } else if !blank {
+          // A paragraph line ends the items it is not indented under.
+          let outColumn = leadingColumn(of: out, tab: pad.count)
+          levels.removeAll { $0.content > outColumn }
         }
         lines.append(Line(start: range.location, end: NSMaxRange(range), delta: delta))
         result += out
         pos = NSMaxRange(range)
-      } while pos < NSMaxRange(block)
+      } while pos < str.length
       guard anyList else { return false }
+      let rewritten = NSRange(location: block.location, length: end - block.location)
 
       // Moves an original offset to where it lands in the rewritten block,
       // never before the start of its own line.
       func mapped(_ offset: Int) -> Int {
         var shift = 0
         for line in lines {
-          if offset < line.end || line.end == NSMaxRange(block) {
+          if offset < line.end || line.end == end {
             return max(offset + shift + line.delta, line.start + shift)
           }
           shift += line.delta
@@ -775,8 +909,177 @@ struct TextViewEditor: PlatformViewRepresentable {
       let newStart = mapped(sel.location)
       let newEnd = sel.length == 0 ? newStart : mapped(NSMaxRange(sel))
       replaceText(
-        result, in: block, thenSelect: NSRange(location: newStart, length: newEnd - newStart))
+        result, in: rewritten, thenSelect: NSRange(location: newStart, length: newEnd - newStart))
       return true
+    }
+
+    /// Leading indentation of `line` in columns, counting a tab as `tab` columns.
+    private func leadingColumn(of line: String, tab: Int) -> Int {
+      var column = 0
+      for c in line.utf16 {
+        if c == 0x20 {
+          column += 1
+        } else if c == 0x09 {
+          column += tab
+        } else {
+          break
+        }
+      }
+      return column
+    }
+
+    /// `line` moved right by `shift` columns, or left by up to `-shift` columns
+    /// of leading indentation. A tab counts as `tab` columns.
+    private func shifted(_ line: String, by shift: Int, tab: Int) -> String {
+      if shift >= 0 { return String(repeating: " ", count: shift) + line }
+      let ns = line as NSString
+      var removed = 0
+      var i = 0
+      while i < ns.length, removed < -shift {
+        let c = ns.character(at: i)
+        if c == 0x20 {
+          removed += 1
+        } else if c == 0x09 {
+          removed += tab
+        } else {
+          break
+        }
+        i += 1
+      }
+      return ns.substring(from: i)
+    }
+
+    /// List item that encloses a line, as seen by `shiftListIndent`.
+    private struct ListLevel {
+      /// Indent column of the marker.
+      let indent: Int
+      /// Column where text after the marker starts.
+      let content: Int
+      /// Number of an ordered marker. Nil for a bullet.
+      let number: Int?
+    }
+
+    /// Whether `line` is empty or only whitespace.
+    private func isBlank(_ line: String) -> Bool {
+      line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Leading column of the first non-blank line at or after `location`. Nil
+    /// if only blank lines follow.
+    private func nextNonBlankColumn(after location: Int, in str: NSString, tab: Int) -> Int? {
+      var pos = location
+      while pos < str.length {
+        let line = str.paragraphRange(for: NSRange(location: pos, length: 0))
+        let text = str.substring(with: line)
+        if !isBlank(text) { return leadingColumn(of: text, tab: tab) }
+        pos = NSMaxRange(line)
+      }
+      return nil
+    }
+
+    /// List items that enclose the line starting at `location`, outermost
+    /// first. Scans up to the nearest line that ends a list. Blank lines are
+    /// skipped. A paragraph line ends the items it is not indented under, since
+    /// lazy continuation lines are not supported. The last item is the list
+    /// item nearest above the line.
+    private func enclosingLevels(above location: Int, in str: NSString, tab: Int) -> [ListLevel] {
+      var levels: [ListLevel] = []
+      // Largest content column of an item that can still enclose the line.
+      var limit = Int.max
+      var pos = location
+      while pos > 0 {
+        let line = str.paragraphRange(for: NSRange(location: pos - 1, length: 0))
+        pos = line.location
+        let text = str.substring(with: line).trimmingCharacters(in: .newlines)
+        if isBlank(text) { continue }
+        if interruptsList(text) { break }
+        guard let columns = columns(of: text, tab: tab) else {
+          limit = min(limit, leadingColumn(of: text, tab: tab))
+          if limit == 0 { break }
+          continue
+        }
+        if columns.content > limit { continue }
+        if let inner = levels.first, columns.indent >= inner.indent { continue }
+        levels.insert(
+          ListLevel(
+            indent: columns.indent, content: columns.content, number: orderedNumber(of: text)),
+          at: 0)
+        if columns.indent == 0 { break }
+      }
+      return levels
+    }
+
+    /// Whether `line` is an ATX heading, a code fence, or a thematic break at
+    /// column 0. Such a line ends the list above it. The same lines indented
+    /// under an item can belong to the item and are not checked.
+    private func interruptsList(_ line: String) -> Bool {
+      let text = line.trimmingCharacters(in: .newlines)
+      guard let first = text.utf16.first else { return false }
+      switch first {
+      case 0x23:  // #
+        let hashes = text.prefix { $0 == "#" }.count
+        return hashes <= 6
+          && (hashes == text.count || text.dropFirst(hashes).first?.isWhitespace == true)
+      case 0x60, 0x7E:  // ` ~
+        return text.hasPrefix("```") || text.hasPrefix("~~~")
+      case 0x2D, 0x2A, 0x5F:  // - * _
+        let marks = text.filter { $0 != " " && $0 != "\t" }
+        return marks.count >= 3 && marks.allSatisfy { $0 == marks.first }
+      default:
+        return false
+      }
+    }
+
+    /// Range of the number of an ordered marker (`1.`, `2)`) after the leading
+    /// indentation of `line`. Nil if the line has no ordered marker.
+    private func orderedNumberRange(in line: String) -> NSRange? {
+      let ns = line as NSString
+      var i = 0
+      while i < ns.length, ns.character(at: i) == 0x20 || ns.character(at: i) == 0x09 { i += 1 }
+      let start = i
+      while i < ns.length, (0x30...0x39).contains(ns.character(at: i)) { i += 1 }
+      guard i > start, i < ns.length, ns.character(at: i) == 0x2E || ns.character(at: i) == 0x29
+      else { return nil }
+      return NSRange(location: start, length: i - start)
+    }
+
+    /// Number of the ordered marker of `line`. Nil if the line has none.
+    private func orderedNumber(of line: String) -> Int? {
+      guard parseListPrefix(line as NSString) != nil, let range = orderedNumberRange(in: line)
+      else { return nil }
+      return Int((line as NSString).substring(with: range))
+    }
+
+    /// `line` with the number of its ordered marker replaced by `number`.
+    /// Unchanged if the line has no ordered marker.
+    private func renumbered(_ line: String, to number: Int) -> String {
+      guard let range = orderedNumberRange(in: line) else { return line }
+      return (line as NSString).replacingCharacters(in: range, with: String(number))
+    }
+
+    /// Indent column and content column of a list item line, counting a tab as
+    /// `tab` spaces. The content column is where text after the marker starts.
+    /// Nil if the line is not a list item.
+    private func columns(of line: String, tab: Int) -> (indent: Int, content: Int)? {
+      guard parseListPrefix(line as NSString) != nil else { return nil }
+      let chars = Array(line.utf16)
+      func isSpace(_ c: unichar) -> Bool { c == 0x20 || c == 0x09 }
+      var column = 0
+      var i = 0
+      func skipSpace() {
+        while i < chars.count, isSpace(chars[i]) {
+          column += chars[i] == 0x09 ? tab : 1
+          i += 1
+        }
+      }
+      skipSpace()
+      let indent = column
+      while i < chars.count, !isSpace(chars[i]) {
+        column += 1
+        i += 1
+      }
+      skipSpace()
+      return (indent, column)
     }
 
     /// Recognizes an ordered (`1.`, `2)`) or unordered (`-`, `*`, `+`) list marker
