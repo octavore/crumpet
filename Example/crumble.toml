@@ -1,5 +1,5 @@
-[ios]
-provisioning = "free"
+[provisioning]
+backend = "free"
 
 # The packaged app is the `Example` executable target, which demonstrates the
 # Crumpet library. `build.target_name` names the Swift executableTarget

@@ -1,6 +1,6 @@
 project_name = "example"
 
 [tasks]
-build = "strudel run"
+build = "crumble run"
 relaunch = ["pkill -f ExampleApp || true", ":build"]
-sim = "strudel run --sim"
+sim = "crumble run --sim"
