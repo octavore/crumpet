@@ -16,7 +16,7 @@ struct EditorView: View {
   @Environment(\.colorScheme) private var systemAppearance
 
   @State private var showingOutline = false
-  @State private var outlineItems: [OutlineItem] = []
+  @State private var showingPreview = false
 
   /// Toolbar button that toggles the outline popover.
   private var outlineButton: some View {
@@ -26,11 +26,46 @@ struct EditorView: View {
       Label("Outline", systemImage: "list.bullet.indent")
     }
     .help("Outline")
+    .disabled(showingPreview)
     .popover(isPresented: $showingOutline, arrowEdge: .bottom) {
-      OutlineView(items: outlineItems) { item in
+      // Read when the popover is built, so the first presentation has items.
+      OutlineView(items: commands.outline) { item in
         showingOutline = false
         commands.send(.scrollToHeading(item))
       }
+    }
+  }
+
+  /// Toolbar button that swaps the editor for the read-only `MarkdownText`.
+  private var previewButton: some View {
+    Button {
+      showingPreview.toggle()
+    } label: {
+      Label(
+        showingPreview ? "Edit" : "Preview",
+        systemImage: showingPreview ? "pencil" : "eye")
+    }
+    .help(showingPreview ? "Edit" : "Preview")
+  }
+
+  /// The editor, or the read-only view of the same document.
+  @ViewBuilder private var content: some View {
+    if showingPreview {
+      ScrollView {
+        MarkdownText(store.text)
+          .editorSettings(settings)
+          .editorTheme(theme, customColors: customColors)
+          .editorAppearance(editorAppearance)
+          .padding(24)
+          .frame(maxWidth: 720, alignment: .leading)
+          .frame(maxWidth: .infinity)
+      }
+    } else {
+      MarkdownEditor(text: $store.text)
+        .commands(commands)
+        .editorSettings(settings)
+        .editorTheme(theme, customColors: customColors)
+        .editorAppearance(editorAppearance)
     }
   }
 
@@ -47,11 +82,7 @@ struct EditorView: View {
   }
 
   var body: some View {
-    MarkdownEditor(text: $store.text)
-      .commands(commands)
-      .editorSettings(settings)
-      .editorTheme(theme, customColors: customColors)
-      .editorAppearance(editorAppearance)
+    content
       // Fills the window so the scrollbar sits at the window's edge; the
       // text itself is kept to a readable column inside the text view.
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -75,13 +106,12 @@ struct EditorView: View {
         .toolbarBackground(.hidden, for: .windowToolbar)
         .navigationTitle("")
         .toolbar {
-          ToolbarItem(placement: .primaryAction) { outlineButton }
+          ToolbarItemGroup(placement: .primaryAction) {
+            previewButton
+            outlineButton
+          }
         }
       #endif
-      // Snapshots the headings when the popover opens.
-      .onChange(of: showingOutline) { _, isShowing in
-        if isShowing { outlineItems = commands.outline }
-      }
       // Exposes this window's editor to the app-level Format menu.
       .focusedSceneValue(\.editorCommands, commands)
       .focusedSceneValue(\.showingOutline, $showingOutline)
