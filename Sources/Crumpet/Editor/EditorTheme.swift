@@ -371,45 +371,41 @@ private struct ThemeCard: View {
 /// italic text and a link, a bulleted list, and a code block. Adaptive colors resolve in
 /// `appearance`.
 ///
-/// It is drawn with SwiftUI `Text`, not a ``MarkdownEditor``.
+/// It is drawn with ``MarkdownText``, so it shows what the editor would.
 private struct ThemePreview: View {
   let scheme: EditorColorScheme
   let appearance: ColorScheme
 
-  var body: some View {
-    let bold = Text("bold").bold().foregroundStyle(scheme.bold)
-    let italic = Text("italic").italic().foregroundStyle(scheme.italic)
-    let link = Text("link \(Image(systemName: "link"))").foregroundStyle(scheme.link)
+  private static let sample = """
+    # Heading
 
-    VStack(alignment: .leading, spacing: 10) {
-      Text("Heading")
-        .font(.title2.bold())
-        .foregroundStyle(scheme.heading)
-      Text("Body text with \(bold), \(italic), and a \(link).")
-        .foregroundStyle(scheme.text)
-        .fixedSize(horizontal: false, vertical: true)
-      VStack(alignment: .leading, spacing: 4) {
-        ForEach(["List item", "Another item"], id: \.self) { item in
-          HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("•").foregroundStyle(scheme.listBullet)
-            Text(item).foregroundStyle(scheme.text)
-          }
-        }
+    Body text with **bold**, *italic*, and a [link](https://example.com).
+
+    - List item
+    - Another item
+
+    ```
+    func greet() {
+      print("Hello")
+    }
+    ```
+    """
+
+  var body: some View {
+    MarkdownText(Self.sample)
+      .editorSettings(EditorSettings(fontSize: 14, listBullet: .disc))
+      .editorColorScheme(scheme)
+      .editorAppearance(appearance == .dark ? .dark : .light)
+      .allowsHitTesting(false)
+      .padding(14)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .background(scheme.background)
+      .overlay {
+        RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.12))
       }
-      Text("func greet() {\n  print(\"Hello\")\n}")
-        .font(.callout.monospaced())
-        .foregroundStyle(scheme.code)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-    .padding(14)
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .background(scheme.background)
-    .overlay {
-      RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.12))
-    }
-    .environment(\.colorScheme, appearance)
-    .clipShape(RoundedRectangle(cornerRadius: 6))
-    .accessibilityHidden(true)
+      .environment(\.colorScheme, appearance)
+      .clipShape(RoundedRectangle(cornerRadius: 6))
+      .accessibilityHidden(true)
   }
 }
 
