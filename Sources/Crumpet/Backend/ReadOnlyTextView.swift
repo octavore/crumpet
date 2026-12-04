@@ -69,6 +69,11 @@ struct ReadOnlyTextView: PlatformViewRepresentable {
   ) -> CGSize? {
     guard let container, let layoutManager = container.layoutManager else { return nil }
     let proposed = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+    // SwiftUI also probes with other widths, such as zero for the minimum size.
+    // The container returns to the text view's width afterwards, which the
+    // view tracks.
+    let previous = container.size
+    defer { container.size = previous }
     container.size = CGSize(width: proposed ?? 1e7, height: CGFloat.greatestFiniteMagnitude)
     layoutManager.ensureLayout(for: container)
     let used = layoutManager.usedRect(for: container).size

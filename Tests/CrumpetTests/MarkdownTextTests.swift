@@ -31,6 +31,25 @@
       XCTAssertEqual(one.height, line, accuracy: 4)
     }
 
+    func testContainerWidthFollowsTheViewAfterSizeProbes() throws {
+      let host = NSHostingView(
+        rootView: ScrollView { MarkdownText(message).padding(24) }
+          .frame(width: 600, height: 400))
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
+        backing: .buffered, defer: false)
+      window.contentView = host
+      host.layoutSubtreeIfNeeded()
+      func textView(in view: NSView) -> NSTextView? {
+        if let found = view as? NSTextView { return found }
+        return view.subviews.lazy.compactMap(textView(in:)).first
+      }
+      let tv = try XCTUnwrap(textView(in: host))
+      let container = try XCTUnwrap(tv.textContainer)
+      XCTAssertGreaterThan(tv.frame.width, 100)
+      XCTAssertEqual(container.size.width, tv.frame.width, accuracy: 0.5)
+    }
+
     func testLongerStringIsTaller() {
       let short = size(of: MarkdownText("one"), width: 200)
       let long = size(of: MarkdownText("one\n\ntwo\n\nthree"), width: 200)
