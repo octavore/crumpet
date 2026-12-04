@@ -1,0 +1,200 @@
+import SwiftUI
+import XCTest
+
+@testable import Crumpet
+
+#if canImport(UIKit)
+  import UIKit
+#elseif canImport(AppKit)
+  import AppKit
+#endif
+
+/// Exercises `MarkdownRenderer` and its read-only output.
+@MainActor
+final class MarkdownRendererTests: XCTestCase {
+  private let scheme = EditorColorScheme(
+    text: .white, code: .gray,
+    syntax: .init(
+      keyword: .red, string: .green, number: .blue, comment: .yellow, function: .orange,
+      property: .purple))
+
+  private func render(
+    _ markdown: String, settings: EditorSettings = EditorSettings()
+  ) -> NSAttributedString {
+    MarkdownRenderer(typography: settings, colors: scheme).attributedString(from: markdown)
+  }
+
+  private func font(_ string: NSAttributedString, at location: Int) -> PlatformFont {
+    string.attribute(.font, at: location, effectiveRange: nil) as! PlatformFont
+  }
+
+  private func location(of needle: String, in string: NSAttributedString) -> Int {
+    let range = (string.string as NSString).range(of: needle)
+    XCTAssertNotEqual(range.location, NSNotFound, "\(needle) not found")
+    return range.location
+  }
+
+  func testBoldAndItalicMarkersAreRemoved() {
+    let output = render("**bold** and *italic* and `code`")
+    XCTAssertEqual(output.string, "bold and italic and code")
+    XCTAssertTrue(font(output, at: location(of: "bold", in: output)).traits.contains(.boldTrait))
+    XCTAssertTrue(
+      font(output, at: location(of: "italic", in: output)).traits.contains(.italicTrait))
+    XCTAssertTrue(
+      font(output, at: location(of: "code", in: output)).fontDescriptor.symbolicTraits
+        .contains(.monoSpace))
+  }
+
+  func testHeadingPrefixIsRemoved() {
+    let output = render("# Title\n\nBody")
+    XCTAssertEqual(output.string, "Title\n\nBody")
+    XCTAssertGreaterThan(
+      font(output, at: 0).pointSize, font(output, at: location(of: "Body", in: output)).pointSize)
+  }
+
+  func testNestedListShowsTheBulletGlyphAndIndents() {
+    let output = render(
+      "- one\n  - two\n- three", settings: EditorSettings(listBullet: .disc))
+    XCTAssertEqual(output.string, "\u{2022} one\n  \u{2022} two\n\u{2022} three")
+
+    func headIndent(_ needle: String) -> CGFloat {
+      let style = output.attribute(
+        .paragraphStyle, at: location(of: needle, in: output), effectiveRange: nil)
+      return (style as! NSParagraphStyle).headIndent
+    }
+    XCTAssertGreaterThan(headIndent("two"), headIndent("one"))
+    XCTAssertEqual(headIndent("one"), headIndent("three"), accuracy: 0.01)
+  }
+
+  func testBulletsStayAsTypedWithoutAStyle() {
+    XCTAssertEqual(render("* one\n+ two").string, "* one\n+ two")
+  }
+
+  func testFenceLinesAreRemoved() {
+    XCTAssertEqual(render("before\n\n```json\n{}\n```\n\nafter").string, "before\n\n{}\n\nafter")
+    XCTAssertEqual(render("~~~\ncode\n~~~").string, "code\n")
+    // A fence still being streamed has no closing line yet.
+    XCTAssertEqual(render("```swift\nlet x = 1").string, "let x = 1")
+  }
+
+  func testFencedJSONBlockKeepsItsCodeAndColors() {
+    let output = render("```json\n{\"name\": \"x\", \"n\": 42}\n```\n")
+    XCTAssertEqual(output.string, "{\"name\": \"x\", \"n\": 42}\n")
+    let key = location(of: "\"name\"", in: output)
+    XCTAssertEqual(
+      output.attribute(.foregroundColor, at: key, effectiveRange: nil) as? PlatformColor,
+      PlatformColor(.purple))
+    XCTAssertTrue(font(output, at: key).fontDescriptor.symbolicTraits.contains(.monoSpace))
+  }
+
+  func testLinkKeepsItsTextAndIsTappable() {
+    let output = render("See [the docs](https://example.com/a \"title\") now")
+    XCTAssertEqual(output.string, "See the docs now")
+    let at = location(of: "the docs", in: output)
+    XCTAssertEqual(
+      output.attribute(.link, at: at, effectiveRange: nil) as? URL,
+      URL(string: "https://example.com/a"))
+    XCTAssertNil(output.attribute(.link, at: 0, effectiveRange: nil))
+  }
+
+  func testAutolinkIsTappable() {
+    let output = render("<https://example.com>")
+    XCTAssertEqual(
+      output.attribute(.link, at: 1, effectiveRange: nil) as? URL,
+      URL(string: "https://example.com"))
+  }
+
+  func testImageAndTableShowAsSource() {
+    let image = "![alt](a.png)"
+    XCTAssertEqual(render(image).string, image)
+    let table = "| a | b |\n| - | - |\n| 1 | 2 |"
+    XCTAssertEqual(render(table).string, table)
+  }
+
+  func testEditorOnlyAttributesAreStripped() {
+    let output = render(
+      "# Head\n\n- **a** [l](https://x.y) `c`\n\n![i](a.png)\n\n```json\n{}\n```\n",
+      settings: EditorSettings(listBullet: .disc))
+    let editorOnly: [NSAttributedString.Key] = [
+      .blockBase, .markdownMarker, .listBulletMarker, .listContinuation, .linkDestination,
+      .imageChip, .imageChipIcon, .imageBlock, .imageCaption, .linkChipIcon, .linkSyntax,
+      .fenceLine, .tableModel,
+    ]
+    output.enumerateAttributes(in: NSRange(location: 0, length: output.length)) { attrs, _, _ in
+      for key in editorOnly {
+        XCTAssertNil(attrs[key], "\(key.rawValue) should be stripped")
+      }
+    }
+  }
+
+  func testEveryPrefixOfAStreamedMessageRenders() {
+    let message = """
+      # Plan
+
+      Here is **bold**, *italic*, `code`, and [a link](https://example.com).
+
+      - first
+        - nested **item**
+      - second
+
+      1. one
+      2. two
+
+      ```json
+      {"key": [1, 2, 3], "ok": true}
+      ```
+
+      | a | b |
+      | - | - |
+      | 1 | 2 |
+
+      ![image](a.png) and 😀 emoji
+      """
+    let renderer = MarkdownRenderer(typography: EditorSettings(listBullet: .disc))
+    var prefix = ""
+    for character in message {
+      prefix.append(character)
+      let output = renderer.attributedString(from: prefix)
+      XCTAssertLessThanOrEqual(output.length, (prefix as NSString).length)
+    }
+  }
+
+  func testRenderersWithDifferentSettingsDoNotAffectEachOther() {
+    let small = MarkdownRenderer(typography: EditorSettings(fontSize: 12))
+    let large = MarkdownRenderer(typography: EditorSettings(fontSize: 30))
+    let first = small.attributedString(from: "text")
+    let second = large.attributedString(from: "text")
+    let third = small.attributedString(from: "text")
+    XCTAssertEqual(font(first, at: 0).pointSize, 12)
+    XCTAssertEqual(font(second, at: 0).pointSize, 30)
+    XCTAssertEqual(font(third, at: 0).pointSize, 12)
+  }
+
+  func testFixedAppearanceResolvesAdaptiveColors() {
+    let renderer = MarkdownRenderer(appearance: .dark)
+    let output = renderer.attributedString(from: "text")
+    let color = output.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? PlatformColor
+    #if canImport(AppKit)
+      XCTAssertEqual(color?.colorSpace.colorSpaceModel, .rgb)
+    #endif
+    XCTAssertNotNil(color)
+  }
+
+  /// Measures a full parse and style of a long message, which is what a
+  /// streamed update costs.
+  func testFullRenderOfALongMessageIsFast() {
+    var message = ""
+    for index in 0..<60 {
+      message += "## Section \(index)\n\nSome **bold** and *italic* text with `code` and "
+      message += "[a link](https://example.com/\(index)).\n\n- item one\n- item two\n\n"
+    }
+    XCTAssertGreaterThan(message.count, 4000)
+    let renderer = MarkdownRenderer()
+    let start = CFAbsoluteTimeGetCurrent()
+    let runs = 10
+    for _ in 0..<runs { _ = renderer.attributedString(from: message) }
+    let each = (CFAbsoluteTimeGetCurrent() - start) / Double(runs)
+    print("render of \(message.count) characters: \(Int(each * 1000)) ms")
+    XCTAssertLessThan(each, 0.25)
+  }
+}

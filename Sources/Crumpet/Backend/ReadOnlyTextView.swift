@@ -1,0 +1,143 @@
+import SwiftUI
+
+#if canImport(UIKit)
+  import UIKit
+#elseif canImport(AppKit)
+  import AppKit
+#endif
+
+/// The platform text view behind `MarkdownText`. It shows the output of
+/// `MarkdownRenderer`, does not scroll or edit, and sizes to its content.
+///
+/// A text view is used instead of SwiftUI `Text(AttributedString)` because
+/// `Text` drops paragraph styles, which carry the list indents and line
+/// heights, and it cannot select text across paragraphs.
+struct ReadOnlyTextView: PlatformViewRepresentable {
+  let markdown: String
+  let style: EditorStyle
+  let appearance: EditorAppearance
+
+  func makeCoordinator() -> Coordinator { Coordinator() }
+
+  /// Holds what the text view does not retain, and what the last update drew.
+  @MainActor
+  final class Coordinator {
+    /// A text storage retains its layout managers, not the other way round, so
+    /// the hand-built stack needs an owner.
+    var storage: NSTextStorage?
+    var renderer: MarkdownRenderer?
+    var rendered: (markdown: String, style: EditorStyle, appearance: EditorAppearance)?
+
+    /// Shows `markdown` in `storage`, unless it already shows this input.
+    func render(
+      _ markdown: String, style: EditorStyle, appearance: EditorAppearance
+    ) {
+      if let rendered, rendered.markdown == markdown, rendered.style == style,
+        rendered.appearance == appearance
+      {
+        return
+      }
+      if rendered?.style != style || rendered?.appearance != appearance || renderer == nil {
+        renderer = MarkdownRenderer(style: style, appearance: appearance)
+      }
+      rendered = (markdown, style, appearance)
+      storage?.setAttributedString(
+        renderer?.attributedString(from: markdown) ?? NSAttributedString())
+    }
+  }
+
+  /// Text container for the hand-built TextKit 1 stack, with no padding.
+  @MainActor
+  private static func makeStack(coordinator: Coordinator) -> NSTextContainer {
+    let storage = NSTextStorage()
+    let layoutManager = NSLayoutManager()
+    storage.addLayoutManager(layoutManager)
+    let container = NSTextContainer(
+      size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+    container.lineFragmentPadding = 0
+    container.widthTracksTextView = true
+    layoutManager.addTextContainer(container)
+    coordinator.storage = storage
+    return container
+  }
+
+  /// Size of the laid out text for a proposal. A nil or infinite width gives
+  /// the text its natural width.
+  @MainActor
+  private static func size(
+    of container: NSTextContainer?, proposal: ProposedViewSize
+  ) -> CGSize? {
+    guard let container, let layoutManager = container.layoutManager else { return nil }
+    let proposed = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+    container.size = CGSize(width: proposed ?? 1e7, height: CGFloat.greatestFiniteMagnitude)
+    layoutManager.ensureLayout(for: container)
+    let used = layoutManager.usedRect(for: container).size
+    return CGSize(width: proposed ?? used.width.rounded(.up), height: used.height.rounded(.up))
+  }
+
+  private func linkAttributes() -> [NSAttributedString.Key: Any] {
+    [
+      .foregroundColor: PlatformColor(style.colorScheme.link),
+      .underlineStyle: NSUnderlineStyle.single.rawValue,
+    ]
+  }
+
+  #if canImport(UIKit)
+    func makeUIView(context: Context) -> UITextView {
+      let container = Self.makeStack(coordinator: context.coordinator)
+      let tv = UITextView(frame: .zero, textContainer: container)
+      tv.isEditable = false
+      tv.isSelectable = true
+      tv.isScrollEnabled = false
+      tv.backgroundColor = .clear
+      tv.textContainerInset = .zero
+      return tv
+    }
+
+    func updateUIView(_ tv: UITextView, context: Context) {
+      tv.overrideUserInterfaceStyle =
+        switch appearance.override {
+        case .light?: .light
+        case .dark?: .dark
+        default: .unspecified
+        }
+      tv.linkTextAttributes = linkAttributes()
+      context.coordinator.render(markdown, style: style, appearance: appearance)
+    }
+
+    func sizeThatFits(
+      _ proposal: ProposedViewSize, uiView tv: UITextView, context: Context
+    ) -> CGSize? {
+      context.coordinator.render(markdown, style: style, appearance: appearance)
+      return Self.size(of: tv.textContainer, proposal: proposal)
+    }
+  #elseif canImport(AppKit)
+    func makeNSView(context: Context) -> NSTextView {
+      let container = Self.makeStack(coordinator: context.coordinator)
+      let tv = NSTextView(frame: .zero, textContainer: container)
+      tv.isEditable = false
+      tv.isSelectable = true
+      tv.drawsBackground = false
+      tv.textContainerInset = .zero
+      tv.isVerticallyResizable = false
+      tv.isHorizontallyResizable = false
+      return tv
+    }
+
+    func updateNSView(_ tv: NSTextView, context: Context) {
+      let name = appearance.override.map { $0 == .dark ? NSAppearance.Name.darkAqua : .aqua }
+      if tv.appearance?.name != name {
+        tv.appearance = name.flatMap { NSAppearance(named: $0) }
+      }
+      tv.linkTextAttributes = linkAttributes().merging([.cursor: NSCursor.pointingHand]) { $1 }
+      context.coordinator.render(markdown, style: style, appearance: appearance)
+    }
+
+    func sizeThatFits(
+      _ proposal: ProposedViewSize, nsView tv: NSTextView, context: Context
+    ) -> CGSize? {
+      context.coordinator.render(markdown, style: style, appearance: appearance)
+      return Self.size(of: tv.textContainer, proposal: proposal)
+    }
+  #endif
+}

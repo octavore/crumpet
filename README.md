@@ -276,7 +276,60 @@ struct OutlineMenu: View {
 
 To outline text that is not in an editor, call `MarkdownOutline.items(in:)`.
 
+### Displaying Markdown without an editor
+
+`MarkdownText` shows Markdown read-only, for example a chat message. It takes the typography and color modifiers of `MarkdownEditor`:
+
+```swift
+struct MessageRow: View {
+  let reply: String
+
+  var body: some View {
+    MarkdownText(reply)
+      .editorFontSize(15)
+      .editorColorScheme(.solarized)
+  }
+}
+```
+
+The text is selectable and does not scroll. The view wraps to the width it is offered, takes the height of its content, and draws no background or padding. Re-rendering with a longer string, as in a streamed reply, parses the whole string each time. About 7,000 characters take about 45 ms in a debug build.
+
+Syntax characters are removed from the displayed text, so character offsets differ from the source. Links are tappable. Tables and images are not rendered and show as Markdown source.
+
+To get an `NSAttributedString` for your own text view, use `MarkdownRenderer`:
+
+```swift
+let renderer = MarkdownRenderer(typography: EditorSettings(fontSize: 15))
+let message = renderer.attributedString(from: "**Done.** See [the docs](https://example.com).")
+```
+
 ## API reference
+
+### `MarkdownText`
+
+A read-only SwiftUI `View` that displays a Markdown `String`.
+
+```swift
+init(_ markdown: String)
+```
+
+It has the modifiers of `MarkdownEditor` that affect typography and color: `.editorSettings(_:)`, `.editorFont(_:)`, `.editorCustomFont(_:)`, `.editorFontSize(_:)`, `.editorTitleRatio(_:)`, `.editorCodeRatio(_:)`, `.editorLineHeight(_:)`, the three `.editorColorScheme` forms, `.editorTheme(_:customColors:)`, and `.editorAppearance(_:)`. Options that only affect editing have no effect and no modifier.
+
+### `MarkdownRenderer`
+
+Renders Markdown to an `NSAttributedString` with no text view. It must be used on the main actor.
+
+```swift
+init(
+  typography: EditorSettings = EditorSettings(),
+  colors: EditorColorScheme = .standard,
+  appearance: EditorAppearance = .system,
+  customFontName: String? = nil)
+
+func attributedString(from markdown: String) -> NSAttributedString
+```
+
+With a fixed `appearance`, adaptive colors in the result are resolved for it.
 
 ### `MarkdownEditor`
 
@@ -587,7 +640,7 @@ Bullet styles change only the drawn glyph. The Markdown source retains the typed
 
 ### `Typography`
 
-A namespace of defaults, form ranges, and `UserDefaults` keys. The editor reads the keys once at launch to seed its first render, and its modifiers take over once they apply.
+A namespace of defaults, form ranges, and `UserDefaults` keys. Each editor reads the keys when it is created to seed its first render, and its modifiers take over once they apply. `MarkdownText` and `MarkdownRenderer` do not read the keys.
 
 | Option             | Default                     | Range                    | `UserDefaults` key                                         |
 | ------------------ | --------------------------- | ------------------------ | ---------------------------------------------------------- |

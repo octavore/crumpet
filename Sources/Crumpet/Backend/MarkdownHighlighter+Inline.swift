@@ -102,6 +102,47 @@ extension MarkdownHighlighter {
     return false
   }
 
+  /// Records the destination of an inline link or autolink as
+  /// `.linkDestination` on the whole link. Reference links and images are
+  /// left untagged.
+  private func tagLinkDestination(
+    _ node: Node, range: NSRange, inlineByteBase: UInt32, docBase: Int, in storage: NSTextStorage
+  ) {
+    let source = storage.mutableString
+    var destination: String?
+    switch node.nodeType ?? "" {
+    case "inline_link":
+      var closing: NSRange?
+      for index in 0..<node.childCount {
+        guard let child = node.child(at: index) else { continue }
+        let childRange = docRange(child, inlineByteBase: inlineByteBase, docBase: docBase)
+        if child.nodeType == "link_destination" {
+          destination = source.substring(with: childRange)
+        } else if child.nodeType == "]", closing == nil {
+          closing = childRange
+        }
+      }
+      if let closing, closing.location < NSMaxRange(range) {
+        storage.addAttribute(
+          .linkSyntax, value: true,
+          range: NSRange(location: closing.location, length: NSMaxRange(range) - closing.location))
+      }
+    case "uri_autolink":
+      destination = source.substring(with: range)
+    case "email_autolink":
+      destination = "mailto:" + source.substring(with: range)
+    default:
+      return
+    }
+    guard var url = destination else { return }
+    // Angle brackets wrap an autolink, and a destination that has spaces.
+    if url.hasPrefix("<"), url.hasSuffix(">"), url.count >= 2 {
+      url = String(url.dropFirst().dropLast())
+    }
+    guard !url.isEmpty else { return }
+    storage.addAttribute(.linkDestination, value: url, range: range)
+  }
+
   /// Marks the `!` of an image that is alone on its line with `.imageBlock`, so
   /// the concealed image displays its picture. An image mixed into other text
   /// keeps the chip. Only inline destinations (`![alt](url)`) are handled.
