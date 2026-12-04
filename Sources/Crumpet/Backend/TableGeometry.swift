@@ -63,10 +63,13 @@ struct TableGeometry: Equatable {
     return offsets
   }
 
+  /// Measures `model` for a text column `maxWidth` wide. With `fitting`, columns
+  /// shrink together until the table fits the column, down to the minimum
+  /// column width. Without it, a wide table keeps its natural width.
   @MainActor
-  static func measure(_ model: TableModel, maxWidth: CGFloat, style: EditorStyle)
-    -> TableGeometry
-  {
+  static func measure(
+    _ model: TableModel, maxWidth: CGFloat, style: EditorStyle, fitting: Bool = false
+  ) -> TableGeometry {
     let limit = max(minColumnWidth, min(maxColumnWidth, maxWidth - 2 * border))
     let grid = model.grid
     var widths: [CGFloat] = []
@@ -78,6 +81,15 @@ struct TableGeometry: Equatable {
         natural = max(natural, size.width)
       }
       widths.append(min(limit, max(minColumnWidth, (natural + 2 * horizontalInset).rounded(.up))))
+    }
+    let available = maxWidth - 2 * border
+    if fitting, available > 0 {
+      // Cap the widest columns first, so short columns keep their text on one line.
+      var cap = widths.max() ?? 0
+      while cap > minColumnWidth, widths.reduce(0, { $0 + min($1, cap) }) > available {
+        cap -= 1
+      }
+      widths = widths.map { min($0, cap) }
     }
     var heights: [CGFloat] = []
     for (row, cells) in grid.enumerated() {

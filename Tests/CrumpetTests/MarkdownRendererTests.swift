@@ -104,11 +104,38 @@ final class MarkdownRendererTests: XCTestCase {
       URL(string: "https://example.com"))
   }
 
-  func testImageAndTableShowAsSource() {
+  func testImageShowsAsSource() {
     let image = "![alt](a.png)"
     XCTAssertEqual(render(image).string, image)
-    let table = "| a | b |\n| - | - |\n| 1 | 2 |"
-    XCTAssertEqual(render(table).string, table)
+  }
+
+  func testTableBecomesAttachment() {
+    let output = render(
+      "before\n\n| a | **b** |\n| - | --: |\n| 1 | 2 |\n\nafter")
+    XCTAssertEqual(output.string, "before\n\n\u{FFFC}\n\nafter")
+    let attachment = output.attribute(.attachment, at: 8, effectiveRange: nil) as? TableAttachment
+    XCTAssertNotNil(attachment)
+
+    let line = CGRect(x: 0, y: 0, width: 400, height: 20)
+    let bounds = attachment?.attachmentBounds(
+      for: nil, proposedLineFragment: line, glyphPosition: .zero, characterIndex: 8)
+    XCTAssertGreaterThan(bounds?.height ?? 0, 60)
+    XCTAssertLessThanOrEqual(bounds?.width ?? 1000, 400)
+    let image = attachment?.image(
+      forBounds: bounds ?? .zero, textContainer: nil, characterIndex: 8)
+    XCTAssertEqual(image?.size, bounds?.size)
+  }
+
+  func testWideTableShrinksToTheLineWidth() {
+    let cells = (0..<8).map { "column number \($0) with long text" }
+    let row = "| " + cells.joined(separator: " | ") + " |"
+    let delimiter = "|" + String(repeating: " - |", count: 8)
+    let output = render([row, delimiter, row].joined(separator: "\n"))
+    let attachment = output.attribute(.attachment, at: 0, effectiveRange: nil) as? TableAttachment
+    let line = CGRect(x: 0, y: 0, width: 300, height: 20)
+    let bounds = attachment?.attachmentBounds(
+      for: nil, proposedLineFragment: line, glyphPosition: .zero, characterIndex: 0)
+    XCTAssertLessThanOrEqual(bounds?.width ?? 1000, 300)
   }
 
   func testBlockImageBecomesAttachmentOnceLoaded() async {

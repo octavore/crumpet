@@ -28,8 +28,9 @@ import SwiftUI
 /// Unordered list bullets show as the glyph of ``EditorSettings/listBullet``.
 /// Links carry the `link` attribute, so a text view makes them tappable.
 ///
-/// Tables are not rendered. They show as Markdown source, and emphasis inside
-/// a table cell loses its delimiters. Images show as their Markdown source in
+/// Each table is one attachment character that draws the table as an image.
+/// The image takes the width of its line, and columns shrink to fit. Table
+/// text cannot be selected. Images show as their Markdown source in
 /// this renderer. ``MarkdownText`` loads the pictures of images that are alone
 /// on their line.
 @MainActor
@@ -65,8 +66,8 @@ public final class MarkdownRenderer {
 
   init(style: EditorStyle, appearance: EditorAppearance, images: ImageStore? = nil) {
     var style = style
-    // Tables are out of scope, so they stay plain text.
-    style.tablesEnabled = false
+    // The highlighter finds tables only if this is on.
+    style.tablesEnabled = true
     self.highlighter = MarkdownHighlighter(style: style)
     self.appearance = appearance
     self.images = images
@@ -77,6 +78,7 @@ public final class MarkdownRenderer {
     let storage = NSTextStorage(string: markdown)
     highlighter.highlight(storage)
     let result = NSMutableAttributedString(attributedString: storage)
+    attachTables(in: result)
     attachImages(in: result)
     tagLinks(in: result)
     substituteBullets(in: result)
@@ -89,6 +91,31 @@ public final class MarkdownRenderer {
   }
 
   // MARK: Read-only output
+
+  /// Replaces each table with an attachment that draws it.
+  private func attachTables(in string: NSMutableAttributedString) {
+    var tables: [(range: NSRange, model: TableModel)] = []
+    string.enumerateAttribute(.tableModel, in: fullRange(of: string)) { value, range, _ in
+      if let model = value as? TableModel { tables.append((range, model)) }
+    }
+    let dark = appearance.override.map { $0 == .dark }
+    for (range, model) in tables.reversed() {
+      var attributes = string.attributes(at: range.location, effectiveRange: nil)
+      attributes[.markdownMarker] = nil
+      attributes[.tableModel] = nil
+      attributes[.blockBase] = nil
+      let paragraph = NSMutableParagraphStyle()
+      if let existing = attributes[.paragraphStyle] as? NSParagraphStyle {
+        paragraph.setParagraphStyle(existing)
+      }
+      paragraph.lineHeightMultiple = 1
+      attributes[.paragraphStyle] = paragraph
+      let attachment = NSMutableAttributedString(
+        attachment: TableAttachment(model: model, style: highlighter.style, dark: dark))
+      attachment.addAttributes(attributes, range: NSRange(location: 0, length: attachment.length))
+      string.replaceCharacters(in: range, with: attachment)
+    }
+  }
 
   /// Replaces each block image whose picture has loaded with an attachment.
   /// Other images keep their source text.
