@@ -19,7 +19,7 @@ import Foundation
 ///
 /// "Near" is recomputed from the live selection on every call rather than
 /// cached, so a caret move needs only a glyph invalidation (no restyle) to
-/// take effect, and switching `Typography.revealMode` at runtime needs only
+/// take effect, and switching `EditorStyle.revealMode` at runtime needs only
 /// the same.
 extension TextViewEditor.Coordinator: @preconcurrency NSLayoutManagerDelegate {
   func layoutManager(
@@ -35,7 +35,7 @@ extension TextViewEditor.Coordinator: @preconcurrency NSLayoutManagerDelegate {
     // so snapshotting the whole document here would cost on a large file.
     let source = storage.mutableString
     let selection = textView?.editorSelectedRange ?? NSRange(location: NSNotFound, length: 0)
-    let mode = Typography.revealMode
+    let mode = style.revealMode
 
     // Only allocated once something actually needs concealing, so the common
     // case (a glyph range with no markers in it) costs one attribute check
@@ -51,7 +51,7 @@ extension TextViewEditor.Coordinator: @preconcurrency NSLayoutManagerDelegate {
     // whole-module pass rejects as a data race. One `CTFontGetGlyphsForCharacters`
     // per layout pass is cheap enough to not be worth the laziness.
     var bulletGlyph: CGGlyph?
-    if let bulletScalar = Typography.listBulletStyle.markerScalar {
+    if let bulletScalar = style.listBulletStyle.markerScalar {
       bulletGlyph = aFont.glyph(for: bulletScalar)
     }
     // The attribute run the last lookup landed in, so a run of characters
@@ -187,7 +187,8 @@ extension TextViewEditor.Coordinator: @preconcurrency NSLayoutManagerDelegate {
       let table = tableStarting(at: charIndex, in: storage)
     {
       let available = textContainer.size.width - 2 * textContainer.lineFragmentPadding
-      let height = table.geometry(maxWidth: available).lineHeight - TableGeometry.margin
+      let height =
+        table.geometry(maxWidth: available, style: style).lineHeight - TableGeometry.margin
       return CGRect(
         x: glyphPosition.x, y: glyphPosition.y - height,
         width: max(0, available - glyphPosition.x - 1), height: height)
@@ -199,7 +200,7 @@ extension TextViewEditor.Coordinator: @preconcurrency NSLayoutManagerDelegate {
     }
     let font =
       layoutManager.textStorage?.attribute(.font, at: charIndex, effectiveRange: nil)
-      as? PlatformFont ?? TextStyle.body.font
+      as? PlatformFont ?? style.bodyFont
     return CGRect(
       x: glyphPosition.x, y: glyphPosition.y - font.capHeight,
       width: ImageChip.iconAdvance(for: font), height: font.capHeight)
@@ -227,7 +228,7 @@ extension TextViewEditor.Coordinator: @preconcurrency NSLayoutManagerDelegate {
       var height: CGFloat = 0
       if charIndex == table.range.location {
         let available = textContainer.size.width - 2 * textContainer.lineFragmentPadding
-        height = table.geometry(maxWidth: available).lineHeight
+        height = table.geometry(maxWidth: available, style: style).lineHeight
       }
       rect.pointee.size.height = height
       usedRect.pointee.size.height = height
@@ -253,7 +254,7 @@ extension TextViewEditor.Coordinator: @preconcurrency NSLayoutManagerDelegate {
     // the body's metrics so list items sit the same height as, and align with,
     // the paragraphs around them. The marker glyph is centered on the text's
     // x-height in `MarkdownHighlighter`, so it stays inside these bounds.
-    if Typography.listBulletStyle.markerScale != 1 {
+    if style.listBulletStyle.markerScale != 1 {
       let lineCharRange = layoutManager.characterRange(
         forGlyphRange: glyphRange, actualGlyphRange: nil)
       var isBulletLine = false
@@ -264,9 +265,9 @@ extension TextViewEditor.Coordinator: @preconcurrency NSLayoutManagerDelegate {
         }
       }
       if isBulletLine {
-        let bodyFont = TextStyle.body.font
+        let bodyFont = style.bodyFont
         let natural = bodyFont.naturalLineHeight
-        let height = (natural * Typography.lineHeightMultiple).rounded()
+        let height = (natural * style.lineHeightMultiple).rounded()
         rect.pointee.size.height = height
         usedRect.pointee.size.height = height
         baselineOffset.pointee = (bodyFont.ascender + (height - natural) / 2).rounded()

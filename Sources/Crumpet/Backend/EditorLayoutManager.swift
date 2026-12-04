@@ -12,6 +12,9 @@ final class EditorLayoutManager: NSLayoutManager {
   /// The pictures block images display.
   let images = ImageStore()
 
+  /// Colors and fonts of the chips and icons. Set by the editor coordinator.
+  var style = EditorStyle.fromDefaults()
+
   override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
     super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     guard let storage = textStorage, storage.length > 0,
@@ -31,7 +34,7 @@ final class EditorLayoutManager: NSLayoutManager {
   private func drawLinkIcons(
     in visible: NSRange, storage: NSTextStorage, at origin: CGPoint, into context: CGContext
   ) {
-    let color = PlatformColor(Typography.colorScheme.link)
+    let color = PlatformColor(style.colorScheme.link)
     storage.enumerateAttribute(.linkChipIcon, in: visible) { value, run, _ in
       guard value != nil else { return }
       let icon = glyphIndexForCharacter(at: run.location)
@@ -43,7 +46,7 @@ final class EditorLayoutManager: NSLayoutManager {
         x: origin.x + line.minX + position.x, y: origin.y + line.minY + position.y)
       let font =
         storage.attribute(.font, at: run.location, effectiveRange: nil) as? PlatformFont
-        ?? TextStyle.body.font
+        ?? style.bodyFont
       context.saveGState()
       defer { context.restoreGState() }
       ImageChip.drawIcon(
@@ -62,7 +65,7 @@ final class EditorLayoutManager: NSLayoutManager {
     in visible: NSRange, storage: NSTextStorage, at origin: CGPoint, into context: CGContext
   ) {
     guard let container = textContainers.first else { return }
-    let color = PlatformColor(Typography.colorScheme.link)
+    let color = PlatformColor(style.colorScheme.link)
     storage.enumerateAttribute(.imageChip, in: visible) { value, run, _ in
       guard value != nil else { return }
       // The run is clipped to `visible`, so an image that starts above the
@@ -118,7 +121,7 @@ final class EditorLayoutManager: NSLayoutManager {
 
       let font =
         storage.attribute(.font, at: image.location, effectiveRange: nil) as? PlatformFont
-        ?? TextStyle.body.font
+        ?? style.bodyFont
       ImageChip.drawIcon(named: ImageChip.symbolName, at: baseline, font: font, color: color)
     }
   }

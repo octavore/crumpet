@@ -47,9 +47,14 @@ public enum EditorFont: String, CaseIterable, Identifiable, Codable, Sendable {
   }
 
   /// The platform font for this face at a given size and weight. A custom font
-  /// set through ``MarkdownEditor/editorCustomFont(_:)`` replaces the face.
-  func font(ofSize size: CGFloat, weight: PlatformFont.Weight) -> PlatformFont {
-    if let custom = Typography.customFont(ofSize: size) { return custom }
+  /// named by `customFontName`, set through
+  /// ``MarkdownEditor/editorCustomFont(_:)``, replaces the face.
+  func font(
+    ofSize size: CGFloat, weight: PlatformFont.Weight, customFontName: String? = nil
+  ) -> PlatformFont {
+    if let custom = customFontName.flatMap({ PlatformFont(name: $0, size: size) }) {
+      return custom
+    }
     return .designed(ofSize: size, weight: weight, design: design)
   }
 
@@ -174,10 +179,9 @@ public enum ListBulletStyle: String, CaseIterable, Identifiable, Codable, Sendab
 /// Defaults, slider ranges, and `UserDefaults` keys for the editor's
 /// typography options.
 ///
-/// The editor also holds its current typography here as app-wide state. It
-/// seeds that state from the `UserDefaults` keys below at launch, so the first
-/// render uses values an app saved under those keys, and the editor's
-/// modifiers overwrite it once they apply. The ranges are the ones
+/// Each editor seeds its ``EditorStyle`` from the `UserDefaults` keys below,
+/// so the first render uses values an app saved under those keys, and the
+/// editor's modifiers overwrite it once they apply. The ranges are the ones
 /// ``EditorSettingsForm`` offers; the modifiers accept values outside them.
 public enum Typography {
   /// The `UserDefaults` key for the base body point size.
@@ -247,109 +251,129 @@ public enum Typography {
   /// the content column is at least 2. Larger indents do not nest in Markdown.
   public static let listIndentRange: ClosedRange<Int> = 1...4
 
-  // Read and written only on the main actor (the editor and its highlighter),
-  // but `TextStyle.font` is nonisolated, so opt out of the global-actor check.
-  nonisolated(unsafe) static var current: EditorFont = {
-    UserDefaults.standard.string(forKey: EditorFont.defaultsKey)
-      .flatMap(EditorFont.init(rawValue:)) ?? .system
-  }()
+}
 
-  /// The PostScript name of a host-registered font that replaces ``current``
+/// The typography and appearance one editor, or one rendered document, uses.
+/// The highlighter, layout manager, and table views read it from the instance
+/// that owns them, so editors with different settings do not affect each
+/// other.
+struct EditorStyle: Equatable {
+  /// Typeface of every style in the type scale.
+  var family: EditorFont = .system
+
+  /// The PostScript name of a host-registered font that replaces `family`
   /// everywhere text is drawn, code included. Nil when no custom font is set,
   /// or when the name does not resolve to an installed font.
-  nonisolated(unsafe) static var customFontName: String?
+  var customFontName: String?
+
+  /// The body point size. Title and heading scale proportionally from it.
+  var baseSize: CGFloat = Typography.defaultBaseSize
+
+  /// The foreground colors applied to markdown constructs.
+  var colorScheme: EditorColorScheme = .standard
+
+  /// The body line height, as a multiple of the font's natural line height.
+  var lineHeightMultiple: CGFloat = Typography.defaultLineHeightMultiple
+
+  /// Title's size as a multiple of `baseSize`. Heading scales proportionally
+  /// with it, floored at 1x so it never shrinks to body size or below.
+  var titleRatio: CGFloat = Typography.defaultTitleRatio
+
+  /// Inline and block code's size as a multiple of `baseSize`, applied
+  /// regardless of the surrounding construct's own size. A code span inside a
+  /// title renders at the code size, not the title's.
+  var codeRatio: CGFloat = Typography.defaultCodeRatio
+
+  /// Whether a concealed marker reveals at the span or the whole line.
+  var revealMode: MarkerRevealMode = .span
+
+  /// Whether Markdown pipe tables render as editable tables. Experimental. If
+  /// off, a table stays plain text with its `|` and `|---|` rows visible.
+  var tablesEnabled = Typography.defaultTablesEnabled
+
+  /// The glyph an unordered list marker renders as.
+  var listBulletStyle: ListBulletStyle = Typography.defaultListBulletStyle
+
+  /// The width of the centered text column the document lays out in, in
+  /// points.
+  var maxTextWidth: CGFloat = Typography.defaultMaxTextWidth
+
+  /// The minimum breathing room on each side of the text column, in points.
+  var horizontalPadding: CGFloat = Typography.defaultHorizontalPadding
+
+  /// The padding above and below the text column, in points.
+  var verticalPadding: CGFloat = Typography.defaultVerticalPadding
+
+  /// A style seeded from the `UserDefaults` keys on ``Typography``,
+  /// ``EditorFont``, ``MarkerRevealMode``, and ``ListBulletStyle``.
+  static func fromDefaults() -> EditorStyle {
+    let defaults = UserDefaults.standard
+    func positive(_ key: String) -> CGFloat? {
+      let saved = defaults.double(forKey: key)
+      return saved > 0 ? CGFloat(saved) : nil
+    }
+    func number(_ key: String) -> CGFloat? {
+      (defaults.object(forKey: key) as? Double).map { CGFloat($0) }
+    }
+    var style = EditorStyle()
+    style.family =
+      defaults.string(forKey: EditorFont.defaultsKey).flatMap(EditorFont.init(rawValue:))
+      ?? .system
+    style.baseSize = positive(Typography.sizeDefaultsKey) ?? style.baseSize
+    style.lineHeightMultiple =
+      positive(Typography.lineHeightDefaultsKey) ?? style.lineHeightMultiple
+    style.titleRatio = positive(Typography.titleRatioDefaultsKey) ?? style.titleRatio
+    style.codeRatio = positive(Typography.codeRatioDefaultsKey) ?? style.codeRatio
+    style.revealMode =
+      defaults.string(forKey: MarkerRevealMode.defaultsKey)
+      .flatMap(MarkerRevealMode.init(rawValue:)) ?? .span
+    style.tablesEnabled =
+      defaults.object(forKey: Typography.tablesDefaultsKey) as? Bool ?? style.tablesEnabled
+    style.listBulletStyle =
+      defaults.string(forKey: ListBulletStyle.defaultsKey)
+      .flatMap(ListBulletStyle.init(rawValue:)) ?? style.listBulletStyle
+    style.maxTextWidth = positive(Typography.maxTextWidthDefaultsKey) ?? style.maxTextWidth
+    style.horizontalPadding =
+      number(Typography.horizontalPaddingDefaultsKey) ?? style.horizontalPadding
+    style.verticalPadding = number(Typography.verticalPaddingDefaultsKey) ?? style.verticalPadding
+    return style
+  }
 
   /// The custom font at `size`, or nil when none is set or it can't be found.
-  static func customFont(ofSize size: CGFloat) -> PlatformFont? {
+  func customFont(ofSize size: CGFloat) -> PlatformFont? {
     customFontName.flatMap { PlatformFont(name: $0, size: size) }
   }
 
   /// The font for code spans, code blocks, and tables: the system monospaced
   /// font, or the custom font when one is set.
-  static func codeFont(ofSize size: CGFloat) -> PlatformFont {
+  func codeFont(ofSize size: CGFloat) -> PlatformFont {
     customFont(ofSize: size) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
   }
 
-  /// The body point size; title and heading scale proportionally from it.
-  nonisolated(unsafe) static var baseSize: CGFloat = {
-    let saved = UserDefaults.standard.double(forKey: sizeDefaultsKey)
-    return saved > 0 ? CGFloat(saved) : defaultBaseSize
-  }()
+  /// The body font.
+  var bodyFont: PlatformFont { TextStyle.body.font(in: self) }
 
-  /// The foreground colors applied to markdown constructs. Set by the editor
-  /// from ``MarkdownEditor/editorColorScheme(_:)``.
-  nonisolated(unsafe) static var colorScheme: EditorColorScheme = .standard
+  /// The body text attributes.
+  var bodyAttributes: [NSAttributedString.Key: Any] { TextStyle.body.attributes(in: self) }
+}
 
-  /// The body line height, as a multiple of the font's natural line height.
-  nonisolated(unsafe) static var lineHeightMultiple: CGFloat = {
-    let saved = UserDefaults.standard.double(forKey: lineHeightDefaultsKey)
-    return saved > 0 ? CGFloat(saved) : defaultLineHeightMultiple
-  }()
-
-  /// Title's size as a multiple of `baseSize`. Heading scales proportionally
-  /// with it, floored at 1x so it never shrinks to body size or below.
-  nonisolated(unsafe) static var titleRatio: CGFloat = {
-    let saved = UserDefaults.standard.double(forKey: titleRatioDefaultsKey)
-    return saved > 0 ? CGFloat(saved) : defaultTitleRatio
-  }()
-
-  /// Inline and block code's size as a multiple of `baseSize`, applied
-  /// regardless of the surrounding construct's own size — a code span inside
-  /// a title renders at the code size, not the title's.
-  nonisolated(unsafe) static var codeRatio: CGFloat = {
-    let saved = UserDefaults.standard.double(forKey: codeRatioDefaultsKey)
-    return saved > 0 ? CGFloat(saved) : defaultCodeRatio
-  }()
-
-  /// Whether a concealed marker reveals at the span or the whole line. Read
-  /// by ``TextViewEditor/Coordinator`` on every glyph-generation pass, so
-  /// changing it takes effect on the next keystroke or selection change with
-  /// no separate invalidation.
-  nonisolated(unsafe) static var revealMode: MarkerRevealMode = {
-    UserDefaults.standard.string(forKey: MarkerRevealMode.defaultsKey)
-      .flatMap(MarkerRevealMode.init(rawValue:)) ?? .span
-  }()
-
-  /// The width of the centered text column the document lays out in, in
-  /// points; the scroll view itself still fills the window. Read by
-  /// `EditorTextView` on every resize (macOS) / layout pass (iOS) to
-  /// recompute the centering inset.
-  nonisolated(unsafe) static var maxTextWidth: CGFloat = {
-    let saved = UserDefaults.standard.double(forKey: maxTextWidthDefaultsKey)
-    return saved > 0 ? CGFloat(saved) : defaultMaxTextWidth
-  }()
-
-  /// The minimum breathing room on each side of the text column, in points.
-  /// It sets the side inset on narrow views and is the floor the centering
-  /// inset never drops below on wide ones. Read by `EditorTextView` on every
-  /// resize (macOS) / layout pass (iOS).
-  nonisolated(unsafe) static var horizontalPadding: CGFloat = {
-    let saved = UserDefaults.standard.object(forKey: horizontalPaddingDefaultsKey) as? Double
-    return saved.map { CGFloat($0) } ?? defaultHorizontalPadding
-  }()
-
-  /// The padding above and below the text column, in points. Read by
-  /// `EditorTextView` on every resize (macOS) / layout pass (iOS).
-  nonisolated(unsafe) static var verticalPadding: CGFloat = {
-    let saved = UserDefaults.standard.object(forKey: verticalPaddingDefaultsKey) as? Double
-    return saved.map { CGFloat($0) } ?? defaultVerticalPadding
-  }()
-
-  /// Whether Markdown pipe tables render as editable tables. Experimental. If
-  /// off, a table stays plain text with its `|` and `|---|` rows visible. Read by `MarkdownHighlighter` on every parse, so changing it
-  /// and restyling the document switches every table over.
-  nonisolated(unsafe) static var tablesEnabled: Bool = {
-    UserDefaults.standard.object(forKey: tablesDefaultsKey) as? Bool ?? defaultTablesEnabled
-  }()
-
-  /// The glyph an unordered list marker renders as. Read by
-  /// ``TextViewEditor/Coordinator`` on every glyph-generation pass (see
-  /// ``MarkerConcealment``), so changing it takes effect on the next layout
-  /// with only a glyph invalidation, no restyle.
-  nonisolated(unsafe) static var listBulletStyle: ListBulletStyle = {
-    UserDefaults.standard.string(forKey: ListBulletStyle.defaultsKey)
-      .flatMap(ListBulletStyle.init(rawValue:)) ?? defaultListBulletStyle
-  }()
+extension EditorStyle {
+  /// The style `settings` describe, with the colors and custom font the
+  /// settings do not carry. The one place settings numbers become style values.
+  init(
+    settings: EditorSettings, colorScheme: EditorColorScheme = .standard,
+    customFontName: String? = nil
+  ) {
+    self.init(
+      family: settings.font, customFontName: customFontName,
+      baseSize: CGFloat(settings.fontSize), colorScheme: colorScheme,
+      lineHeightMultiple: CGFloat(settings.lineHeight),
+      titleRatio: CGFloat(settings.titleRatio), codeRatio: CGFloat(settings.codeRatio),
+      revealMode: settings.markerRevealMode, tablesEnabled: settings.experimentalTables,
+      listBulletStyle: settings.listBullet, maxTextWidth: CGFloat(settings.maxWidth),
+      horizontalPadding: CGFloat(settings.horizontalPadding),
+      verticalPadding: CGFloat(settings.verticalPadding))
+  }
 }
 
 /// The editor's type scale: every block of text is one of these styles.
@@ -377,20 +401,24 @@ public enum TextStyle: String, CaseIterable, Identifiable, Sendable {
     }
   }
 
-  // Title's proportion is user-tunable via `Typography.titleRatio`. Heading
+  // Title's proportion is user-tunable via `EditorStyle.titleRatio`. Heading
   // tracks it proportionally from its 22:17 baseline at the default title
   // ratio, floored at 1x so it never shrinks to body size or below. Both
   // scale as the base size changes.
-  var font: PlatformFont {
-    let base = Typography.baseSize
-    let headingScale = Typography.titleRatio / Typography.defaultTitleRatio
+  func font(in style: EditorStyle) -> PlatformFont {
+    let base = style.baseSize
+    let headingScale = style.titleRatio / Typography.defaultTitleRatio
     let headingRatio = max(1.0, 22.0 / 17.0 * headingScale)
+    let family = style.family
+    let custom = style.customFontName
     return switch self {
     case .title:
-      Typography.current.font(ofSize: (base * Typography.titleRatio).rounded(), weight: .bold)
+      family.font(
+        ofSize: (base * style.titleRatio).rounded(), weight: .bold, customFontName: custom)
     case .heading:
-      Typography.current.font(ofSize: (base * headingRatio).rounded(), weight: .semibold)
-    case .body: Typography.current.font(ofSize: base, weight: .regular)
+      family.font(
+        ofSize: (base * headingRatio).rounded(), weight: .semibold, customFontName: custom)
+    case .body: family.font(ofSize: base, weight: .regular, customFontName: custom)
     }
   }
 
@@ -403,20 +431,20 @@ public enum TextStyle: String, CaseIterable, Identifiable, Sendable {
   // in `applyListIndent`) should all grow or shrink together. Title is the
   // exception: at its larger point size the same multiple reads as looser
   // than body, so it gets a small fixed reduction, floored at 1x.
-  var paragraphStyle: NSParagraphStyle {
-    let style = NSMutableParagraphStyle()
-    style.lineHeightMultiple =
+  func paragraphStyle(in style: EditorStyle) -> NSParagraphStyle {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.lineHeightMultiple =
       self == .title
-      ? max(1.0, Typography.lineHeightMultiple - 0.15)
-      : Typography.lineHeightMultiple
-    return style
+      ? max(1.0, style.lineHeightMultiple - 0.15)
+      : style.lineHeightMultiple
+    return paragraph
   }
 
-  var attributes: [NSAttributedString.Key: Any] {
-    let color: Color = self == .body ? Typography.colorScheme.text : Typography.colorScheme.heading
+  func attributes(in style: EditorStyle) -> [NSAttributedString.Key: Any] {
+    let color: Color = self == .body ? style.colorScheme.text : style.colorScheme.heading
     return [
-      .font: font,
-      .paragraphStyle: paragraphStyle,
+      .font: font(in: style),
+      .paragraphStyle: paragraphStyle(in: style),
       .foregroundColor: PlatformColor(color),
     ]
   }
@@ -445,7 +473,9 @@ public enum TextStyle: String, CaseIterable, Identifiable, Sendable {
   /// We default to the body style, and copy over only bold/italic/underline traits from the
   /// pasted content. All `NSTextAttachment`s (inline images, list markers, etc) and fonts
   /// are dropped. Support for these are TODO.
-  static func sanitize(pasted input: NSAttributedString) -> NSAttributedString {
+  static func sanitize(pasted input: NSAttributedString, in style: EditorStyle)
+    -> NSAttributedString
+  {
     let output = NSMutableAttributedString()
     let full = NSRange(location: 0, length: input.length)
 
@@ -461,14 +491,14 @@ public enum TextStyle: String, CaseIterable, Identifiable, Sendable {
       guard !text.isEmpty else { return }
 
       // get default body text style
-      var clean = body.attributes
+      var clean = style.bodyAttributes
 
       // copy bold/italic traits from the original font
       let traits =
         (attrs[.font] as? PlatformFont)?
         .traits.intersection([.boldTrait, .italicTrait]) ?? []
       if !traits.isEmpty {
-        clean[.font] = body.font.with(traits: traits)
+        clean[.font] = style.bodyFont.with(traits: traits)
       }
       // copy underline if present
       if let underline = attrs[.underlineStyle] as? Int, underline != 0 {

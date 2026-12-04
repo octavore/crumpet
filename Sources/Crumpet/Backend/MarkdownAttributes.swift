@@ -34,6 +34,19 @@ extension NSAttributedString.Key {
   /// concealed.
   static let linkChipIcon = NSAttributedString.Key("CrumpetLinkChipIcon")
 
+  /// Covers an inline link or autolink. The value is its destination. The
+  /// editor ignores it. `MarkdownRenderer` turns it into `.link`.
+  static let linkDestination = NSAttributedString.Key("CrumpetLinkDestination")
+
+  /// Covers an inline link from the `]` that ends its text to its end,
+  /// including the whitespace inside the parentheses. The editor ignores it.
+  /// `MarkdownRenderer` removes the span.
+  static let linkSyntax = NSAttributedString.Key("CrumpetLinkSyntax")
+
+  /// Covers a fenced code block's opening and closing fence lines, including
+  /// the line break. The editor shows them. `MarkdownRenderer` removes them.
+  static let fenceLine = NSAttributedString.Key("CrumpetFenceLine")
+
   /// Marks the `!` of an image alone on its line. The value is the image's
   /// destination. Once `ImageStore` loads it, the line displays the picture.
   static let imageBlock = NSAttributedString.Key("CrumpetImageBlock")

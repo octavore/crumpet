@@ -65,7 +65,7 @@ extension MarkdownHighlighter {
     let prefixLength = max(0, contentStart - lineStart)
     guard prefixLength > 0 else { return nil }
 
-    let bodyFont: [NSAttributedString.Key: Any] = [.font: TextStyle.body.font]
+    let bodyFont: [NSAttributedString.Key: Any] = [.font: style.bodyFont]
     let width = source.substring(with: NSRange(location: lineStart, length: prefixLength))
       .size(withAttributes: bodyFont).width
     guard let marker, marker.range.location >= lineStart, NSMaxRange(marker.range) <= contentStart
@@ -81,12 +81,12 @@ extension MarkdownHighlighter {
     let natural = leadingWidth + marker.width + marker.kern + afterWidth
 
     let digits = max(Self.reservedOrderedDigits, widestMarker - 1)
-    let tabular: [NSAttributedString.Key: Any] = [.font: Self.tabularBodyFont]
+    let tabular: [NSAttributedString.Key: Any] = [.font: tabularBodyFont]
     let column =
       String(repeating: "0", count: digits).size(withAttributes: tabular).width
       + max(".".size(withAttributes: tabular).width, ")".size(withAttributes: tabular).width)
     let columnStart = parentTextIndent ?? leadingWidth
-    let aligned = columnStart + column + Self.orderedMarkerKern + afterWidth
+    let aligned = columnStart + column + orderedMarkerKern + afterWidth
     let padding = max(0, aligned - natural)
     return (natural + padding, padding)
   }
@@ -102,13 +102,13 @@ extension MarkdownHighlighter {
     _ indent: CGFloat, padding: CGFloat, contentColumn: Int, itemRange range: NSRange,
     markerLine: Int, in storage: NSTextStorage, source: NSString
   ) {
-    let style = NSMutableParagraphStyle()
-    style.setParagraphStyle(TextStyle.body.paragraphStyle)
-    style.headIndent = indent
+    let itemStyle = NSMutableParagraphStyle()
+    itemStyle.setParagraphStyle(TextStyle.body.paragraphStyle(in: style))
+    itemStyle.headIndent = indent
     // Only the marker line is padded. `alignListContinuations` indents the
     // continuation lines once their fonts are set.
     let markerStyle = NSMutableParagraphStyle()
-    markerStyle.setParagraphStyle(style)
+    markerStyle.setParagraphStyle(itemStyle)
     markerStyle.firstLineHeadIndent += padding
     let marker = source.paragraphRange(for: NSRange(location: markerLine, length: 0))
 
@@ -122,7 +122,7 @@ extension MarkdownHighlighter {
         storage.addAttribute(.paragraphStyle, value: markerStyle, range: line)
         storage.removeAttribute(.listContinuation, range: line)
       } else if indentation(of: line, upTo: contentColumn, in: source) == contentColumn {
-        storage.addAttribute(.paragraphStyle, value: style, range: line)
+        storage.addAttribute(.paragraphStyle, value: itemStyle, range: line)
         storage.addAttribute(.listContinuation, value: contentColumn, range: line)
       }
     }
@@ -179,24 +179,25 @@ extension MarkdownHighlighter {
     _ range: NSRange, in source: NSString
   ) -> (range: NSRange, width: CGFloat, kern: CGFloat) {
     let width = source.substring(with: range)
-      .size(withAttributes: [.font: Self.tabularBodyFont]).width
-    return (range, width, Self.orderedMarkerKern)
+      .size(withAttributes: [.font: tabularBodyFont]).width
+    return (range, width, orderedMarkerKern)
   }
 
   /// Rendered bullet at `range`: the drawn width and the trailing kern.
   private func renderedBullet(
     _ range: NSRange, in source: NSString
   ) -> (range: NSRange, width: CGFloat, kern: CGFloat) {
-    let style = Typography.listBulletStyle
-    guard let scalar = style.markerScalar else {
+    let bullet = style.listBulletStyle
+    guard let scalar = bullet.markerScalar else {
       let width = source.substring(with: range)
-        .size(withAttributes: [.font: TextStyle.body.font]).width
-      return (range, width, Self.bulletKern(style))
+        .size(withAttributes: [.font: style.bodyFont]).width
+      return (range, width, bulletKern(bullet))
     }
-    let markerFont = Typography.current.font(
-      ofSize: Typography.baseSize * style.markerScale, weight: .regular)
+    let markerFont = style.family.font(
+      ofSize: style.baseSize * bullet.markerScale, weight: .regular,
+      customFontName: style.customFontName)
     let width = String(scalar).size(withAttributes: [.font: markerFont]).width
-    return (range, width, Self.bulletKern(style))
+    return (range, width, bulletKern(bullet))
   }
 
   /// Length of the widest ordered marker among the items of `list`, at least
@@ -228,13 +229,13 @@ extension MarkdownHighlighter {
   static let listMarkerGap: CGFloat = 0.35
 
   /// Kern after an ordered marker, in points.
-  static var orderedMarkerKern: CGFloat {
-    Typography.baseSize * (orderedMarkerTrailingKern + listMarkerGap)
+  var orderedMarkerKern: CGFloat {
+    style.baseSize * (Self.orderedMarkerTrailingKern + Self.listMarkerGap)
   }
 
-  /// Kern after a bullet drawn in `style`, in points.
-  static func bulletKern(_ style: ListBulletStyle) -> CGFloat {
-    Typography.baseSize * (style.markerTrailingKern + listMarkerGap)
+  /// Kern after a bullet drawn in `bullet`, in points.
+  func bulletKern(_ bullet: ListBulletStyle) -> CGFloat {
+    style.baseSize * (bullet.markerTrailingKern + Self.listMarkerGap)
   }
 
   /// The range of an unordered item's bullet character, or nil for an
@@ -287,7 +288,7 @@ extension MarkdownHighlighter {
   }
 
   /// Tags an unordered item's bullet so the layout manager draws it as the
-  /// glyph `Typography.listBulletStyle` selects. An ordered marker is only
+  /// glyph `EditorStyle.listBulletStyle` selects. An ordered marker is only
   /// colored like a bullet.
   func tagUnorderedBullet(
     _ node: Node, in storage: NSTextStorage, source: NSString, base: Int
@@ -301,16 +302,16 @@ extension MarkdownHighlighter {
 
   /// Applies the bullet color, tabular font, and kern to an ordered marker.
   private func tagOrderedMarker(_ markerRange: NSRange, in storage: NSTextStorage) {
-    addColor(Typography.colorScheme.listBullet, to: markerRange, in: storage)
-    storage.addAttribute(.font, value: Self.tabularBodyFont, range: markerRange)
+    addColor(style.colorScheme.listBullet, to: markerRange, in: storage)
+    storage.addAttribute(.font, value: tabularBodyFont, range: markerRange)
     storage.addAttribute(
-      .kern, value: Self.orderedMarkerKern,
+      .kern, value: orderedMarkerKern,
       range: NSRange(location: NSMaxRange(markerRange) - 1, length: 1))
   }
 
   /// Body font with fixed-width digits, so item text aligns across numbers.
-  static var tabularBodyFont: PlatformFont {
-    let body = TextStyle.body.font
+  var tabularBodyFont: PlatformFont {
+    let body = style.bodyFont
     #if canImport(UIKit)
       let features: [[UIFontDescriptor.FeatureKey: Int]] = [
         [
@@ -477,22 +478,23 @@ extension MarkdownHighlighter {
   /// Applies the bullet tag, color, font, baseline offset, and kern.
   private func tagBullet(_ bulletRange: NSRange, in storage: NSTextStorage) {
     storage.addAttribute(.listBulletMarker, value: true, range: bulletRange)
-    addColor(Typography.colorScheme.listBullet, to: bulletRange, in: storage)
-    let style = Typography.listBulletStyle
-    if let scalar = style.markerScalar {
-      let markerFont = Typography.current.font(
-        ofSize: Typography.baseSize * style.markerScale, weight: .regular)
-      if style.markerScale != 1 {
+    addColor(style.colorScheme.listBullet, to: bulletRange, in: storage)
+    let bullet = style.listBulletStyle
+    if let scalar = bullet.markerScalar {
+      let markerFont = style.family.font(
+        ofSize: style.baseSize * bullet.markerScale, weight: .regular,
+        customFontName: style.customFontName)
+      if bullet.markerScale != 1 {
         // `shouldSetLineFragmentRect` keeps the larger font from growing the line.
         storage.addAttribute(.font, value: markerFont, range: bulletRange)
       }
       // Centers the glyph on the body font's x-height.
       let glyphMid = markerFont.glyphBoundingRect(for: scalar).midY
-      let offset = TextStyle.body.font.xHeight / 2 - glyphMid + style.markerRaise
+      let offset = style.bodyFont.xHeight / 2 - glyphMid + bullet.markerRaise
       if abs(offset) > 0.01 {
         storage.addAttribute(.baselineOffset, value: offset, range: bulletRange)
       }
     }
-    storage.addAttribute(.kern, value: Self.bulletKern(style), range: bulletRange)
+    storage.addAttribute(.kern, value: bulletKern(bullet), range: bulletRange)
   }
 }

@@ -17,7 +17,7 @@ final class IncrementalFuzzTests: XCTestCase {
   private func signature(_ storage: NSTextStorage, at location: Int) -> String {
     let f =
       storage.attribute(.font, at: location, effectiveRange: nil) as? PlatformFont
-      ?? TextStyle.body.font
+      ?? EditorStyle().bodyFont
     let mono = f.fontDescriptor.symbolicTraits.contains(.monoSpace)
     return "\(Int(f.pointSize))/\(mono ? "m" : "-")/\(f.traits.contains(.boldTrait) ? "b" : "-")"
   }

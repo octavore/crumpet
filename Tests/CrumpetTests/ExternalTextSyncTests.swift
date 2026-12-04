@@ -70,7 +70,7 @@ final class ExternalTextSyncTests: XCTestCase {
       let coord = TextViewEditor.Coordinator(text: binding, commands: EditorCommands())
       let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
       tv.isRichText = true
-      tv.typingAttributes = TextStyle.body.attributes
+      tv.typingAttributes = EditorStyle().bodyAttributes
       tv.textStorage?.delegate = coord.highlighter
       coord.textView = tv
       coord.applyExternalText(markdown, to: tv.textStorage!, in: tv)

@@ -371,9 +371,7 @@ private struct ThemeCard: View {
 /// italic text and a link, a bulleted list, and a code block. Adaptive colors resolve in
 /// `appearance`.
 ///
-/// It is drawn with SwiftUI `Text`, not a ``MarkdownEditor``, because the
-/// editor's typography and colors live in process-wide `Typography` state that
-/// a second editor instance would overwrite.
+/// It is drawn with SwiftUI `Text`, not a ``MarkdownEditor``.
 private struct ThemePreview: View {
   let scheme: EditorColorScheme
   let appearance: ColorScheme

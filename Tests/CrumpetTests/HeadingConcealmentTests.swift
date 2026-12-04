@@ -12,11 +12,6 @@
     private nonisolated(unsafe) static var coordinatorKey = 0
     private nonisolated(unsafe) static var storageKey = 0
 
-    override func setUp() {
-      super.setUp()
-      Typography.revealMode = .span
-    }
-
     private func makeStack(_ markdown: String) -> NSTextView {
       var backing = markdown
       let binding = Binding(get: { backing }, set: { backing = $0 })

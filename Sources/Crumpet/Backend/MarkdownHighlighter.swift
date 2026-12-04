@@ -65,7 +65,12 @@ final class MarkdownHighlighter: NSObject {
   /// When true, `applyEdit` and `runFullParse` print timings.
   var debugTiming = false
 
-  override init() {
+  /// Typography and colors the highlighter applies. Changing it takes effect
+  /// on the next restyle.
+  var style: EditorStyle
+
+  init(style: EditorStyle = .fromDefaults()) {
+    self.style = style
     super.init()
     do {
       try block.setLanguage(Language(tree_sitter_markdown()))
@@ -257,7 +262,7 @@ final class MarkdownHighlighter: NSObject {
     ranges: [NSRange], root: Node, source: NSString, in storage: NSTextStorage
   ) {
     for range in ranges where range.length > 0 {
-      storage.setAttributes(TextStyle.body.attributes, range: range)
+      storage.setAttributes(style.bodyAttributes, range: range)
     }
     indentedParagraphs = []
     styleBlock(root, in: storage, source: source, targets: ranges, phase: .block)
@@ -287,7 +292,8 @@ final class MarkdownHighlighter: NSObject {
   /// Attributes a block base never carries.
   private static let perCharacterKeys: Set<NSAttributedString.Key> = [
     .blockBase, .markdownMarker, .kern, .listBulletMarker, .baselineOffset,
-    .imageChip, .imageChipIcon, .imageBlock, .imageCaption, .linkChipIcon,
+    .imageChip, .imageChipIcon, .imageBlock, .imageCaption, .linkChipIcon, .linkDestination,
+    .linkSyntax, .fenceLine,
   ]
 
   // MARK: Block level
@@ -319,6 +325,7 @@ final class MarkdownHighlighter: NSObject {
     case "fenced_code_block", "indented_code_block":
       if phase == .block { applyCode(to: range, in: storage) }
       if phase == .inline, node.nodeType == "fenced_code_block" {
+        tagFenceLines(node, in: storage, source: source, base: base)
         highlightFence(node, in: storage, source: source, base: base)
       }
       return  // code is verbatim; don't descend for inline emphasis
@@ -327,7 +334,7 @@ final class MarkdownHighlighter: NSObject {
       // inline styling from the descent. With tables on, the source is
       // monospaced for when it shows as Markdown, and the cells get inline
       // styling from the descent too.
-      if Typography.tablesEnabled, phase == .block {
+      if style.tablesEnabled, phase == .block {
         applyTableFont(to: range, in: storage)
         stampTable(node, in: storage, source: source, base: base)
       }
@@ -429,15 +436,15 @@ final class MarkdownHighlighter: NSObject {
 
   // MARK: Attribute application
 
-  private func apply(_ style: TextStyle, to range: NSRange, in storage: NSTextStorage) {
-    storage.addAttributes(style.attributes, range: range)
+  private func apply(_ textStyle: TextStyle, to range: NSRange, in storage: NSTextStorage) {
+    storage.addAttributes(textStyle.attributes(in: style), range: range)
   }
 
   /// Adds a symbolic trait to each run's existing font, so bold text in a
   /// heading keeps the heading size.
   func addTrait(_ trait: FontTraits, to range: NSRange, in storage: NSTextStorage) {
     storage.enumerateAttribute(.font, in: range) { value, runRange, _ in
-      let current = value as? PlatformFont ?? TextStyle.body.font
+      let current = value as? PlatformFont ?? style.bodyFont
       storage.addAttribute(
         .font, value: current.with(traits: current.traits.union(trait)), range: runRange)
     }
@@ -446,24 +453,39 @@ final class MarkdownHighlighter: NSObject {
   /// Sets table source to the code font at body size.
   private func applyTableFont(to range: NSRange, in storage: NSTextStorage) {
     storage.addAttribute(
-      .font, value: Typography.codeFont(ofSize: Typography.baseSize), range: range)
+      .font, value: style.codeFont(ofSize: style.baseSize), range: range)
   }
 
-  /// Code blocks render at `Typography.codeRatio` times the base size. An
+  /// Code blocks render at `EditorStyle.codeRatio` times the base size. An
   /// inline code span (`inline: true`) renders at that ratio of the font it
   /// sits in, so a span in a heading scales with the heading.
   func applyCode(to range: NSRange, in storage: NSTextStorage, inline: Bool = false) {
     if inline {
       storage.enumerateAttribute(.font, in: range) { value, runRange, _ in
-        let context = (value as? PlatformFont)?.pointSize ?? Typography.baseSize
-        let size = (context * Typography.codeRatio).rounded()
-        storage.addAttribute(.font, value: Typography.codeFont(ofSize: size), range: runRange)
+        let context = (value as? PlatformFont)?.pointSize ?? style.baseSize
+        let size = (context * style.codeRatio).rounded()
+        storage.addAttribute(.font, value: style.codeFont(ofSize: size), range: runRange)
       }
     } else {
-      let size = (Typography.baseSize * Typography.codeRatio).rounded()
-      storage.addAttribute(.font, value: Typography.codeFont(ofSize: size), range: range)
+      let size = (style.baseSize * style.codeRatio).rounded()
+      storage.addAttribute(.font, value: style.codeFont(ofSize: size), range: range)
     }
-    addColor(Typography.colorScheme.code, to: range, in: storage)
+    addColor(style.colorScheme.code, to: range, in: storage)
+  }
+
+  /// Marks the lines of a fenced code block's delimiters as `.fenceLine`.
+  private func tagFenceLines(
+    _ node: Node, in storage: NSTextStorage, source: NSString, base: Int
+  ) {
+    for index in 0..<node.childCount {
+      guard let child = node.child(at: index),
+        child.nodeType == "fenced_code_block_delimiter"
+      else { continue }
+      let delimiter = nsRange(child.byteRange, base: base)
+      guard delimiter.location < source.length else { continue }
+      let line = source.paragraphRange(for: NSRange(location: delimiter.location, length: 0))
+      storage.addAttribute(.fenceLine, value: true, range: line)
+    }
   }
 
   /// Colors the tokens of a fenced code block whose info string names a
@@ -484,7 +506,7 @@ final class MarkdownHighlighter: NSObject {
     guard let language, CodeSyntaxHighlighter.supports(language), let content else { return }
     let range = nsRange(content.byteRange, base: base)
     guard range.length > 0 else { return }
-    let colors = Typography.colorScheme.syntax
+    let colors = style.colorScheme.syntax
     let tokens = codeSyntax.tokens(
       of: source.substring(with: range) as NSString, language: language)
     for token in tokens {

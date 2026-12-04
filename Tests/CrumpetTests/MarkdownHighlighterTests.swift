@@ -14,23 +14,19 @@ import XCTest
 @MainActor
 final class MarkdownHighlighterTests: XCTestCase {
 
-  // Table rendering is opt-in (experimental); the table cases below assume it on.
-  override func setUp() {
-    super.setUp()
-    Typography.tablesEnabled = true
-  }
-
-  override func tearDown() {
-    Typography.tablesEnabled = Typography.defaultTablesEnabled
-    super.tearDown()
-  }
+  /// Table rendering is opt-in (experimental); the table cases below assume it on.
+  private var style: EditorStyle = {
+    var style = EditorStyle()
+    style.tablesEnabled = true
+    return style
+  }()
 
   // MARK: Helpers
 
   /// Highlights `markdown` in a fresh storage (the one-shot / first-render path).
   private func styled(_ markdown: String) -> NSTextStorage {
     let storage = NSTextStorage(string: markdown)
-    MarkdownHighlighter().highlight(storage)
+    MarkdownHighlighter(style: style).highlight(storage)
     return storage
   }
 
@@ -39,7 +35,7 @@ final class MarkdownHighlighterTests: XCTestCase {
   /// `didProcessEditing` exactly as the live text view does while you type.
   private func typed(_ markdown: String) -> NSTextStorage {
     let storage = NSTextStorage(string: "")
-    let highlighter = MarkdownHighlighter()
+    let highlighter = MarkdownHighlighter(style: style)
     storage.delegate = highlighter
     for ch in markdown {
       storage.replaceCharacters(
@@ -58,7 +54,7 @@ final class MarkdownHighlighterTests: XCTestCase {
     let storage = styled(md)
 
     XCTAssertEqual(
-      font(storage, at: 2).pointSize, TextStyle.body.font.pointSize,
+      font(storage, at: 2).pointSize, style.bodyFont.pointSize,
       "a list item followed by an empty nested bullet should stay body text")
   }
 
@@ -69,7 +65,7 @@ final class MarkdownHighlighterTests: XCTestCase {
     let storage = styled("- p\n- a\n\n  more\n")
     let item = paragraphStyle(storage, at: 4)
     let more = paragraphStyle(storage, at: 9)
-    let spaces = "  ".size(withAttributes: [.font: TextStyle.body.font]).width
+    let spaces = "  ".size(withAttributes: [.font: style.bodyFont]).width
     XCTAssertEqual(more.headIndent, item.headIndent, accuracy: 0.01)
     XCTAssertEqual(more.firstLineHeadIndent + spaces, item.headIndent, accuracy: 0.01)
   }
@@ -86,7 +82,7 @@ final class MarkdownHighlighterTests: XCTestCase {
   /// column is aligned with the outer item text. This holds for a lazy
   /// continuation line and for a paragraph after a blank line.
   func testLineUnderNestedItemAlignsWithOuterItem() {
-    let spaces = "  ".size(withAttributes: [.font: TextStyle.body.font]).width
+    let spaces = "  ".size(withAttributes: [.font: style.bodyFont]).width
     for doc in ["- a\n  - b\n  para\n", "- a\n  - b\n\n  para\n"] {
       let storage = styled(doc)
       let outer = paragraphStyle(storage, at: 0)
@@ -157,7 +153,7 @@ final class MarkdownHighlighterTests: XCTestCase {
 
   private func font(_ storage: NSTextStorage, at location: Int) -> PlatformFont {
     let value = storage.attribute(.font, at: location, effectiveRange: nil)
-    return value as? PlatformFont ?? TextStyle.body.font
+    return value as? PlatformFont ?? style.bodyFont
   }
 
   private func isMonospaced(_ font: PlatformFont) -> Bool {
@@ -192,7 +188,7 @@ final class MarkdownHighlighterTests: XCTestCase {
     for depth in [300, 1000, 2000] {
       let md = String(repeating: ">", count: depth) + " deep\n\n# After"
       let storage = styled(md)
-      let highlighter = MarkdownHighlighter()
+      let highlighter = MarkdownHighlighter(style: style)
       highlighter.highlight(storage)
       storage.delegate = highlighter
       storage.replaceCharacters(in: NSRange(location: depth, length: 0), with: " very")
@@ -241,7 +237,7 @@ final class MarkdownHighlighterTests: XCTestCase {
   private func markerEnd(_ storage: NSTextStorage, _ prefix: String) -> CGFloat {
     let marker = prefix.split(separator: " ").first.map(String.init) ?? prefix
     let width = (marker as NSString)
-      .size(withAttributes: [.font: MarkdownHighlighter.tabularBodyFont]).width
+      .size(withAttributes: [.font: MarkdownHighlighter(style: style).tabularBodyFont]).width
     return firstLineIndent(storage, prefix) + width
   }
 
@@ -267,7 +263,7 @@ final class MarkdownHighlighterTests: XCTestCase {
     let at = (storage.string as NSString).range(of: "   continued").location
     let item = paragraphStyle(
       storage, at: (storage.string as NSString).range(of: "9. item").location)
-    let spaces = "   ".size(withAttributes: [.font: TextStyle.body.font]).width
+    let spaces = "   ".size(withAttributes: [.font: style.bodyFont]).width
     XCTAssertEqual(firstLineIndent(storage, "continued") + spaces, item.headIndent, accuracy: 0.01)
     XCTAssertEqual(paragraphStyle(storage, at: at).headIndent, item.headIndent, accuracy: 0.01)
   }
@@ -276,7 +272,7 @@ final class MarkdownHighlighterTests: XCTestCase {
     var md = ""
     for n in 1...9 { md += "\(n). item \(n)\n" }
     let storage = NSTextStorage(string: md)
-    let highlighter = MarkdownHighlighter()
+    let highlighter = MarkdownHighlighter(style: style)
     highlighter.highlight(storage)
     storage.delegate = highlighter
     let before = markerEnd(storage, "1. item")
@@ -307,7 +303,7 @@ final class MarkdownHighlighterTests: XCTestCase {
     let styledStorage = styled(md)
 
     let storage = NSTextStorage(string: "- one\n- three\n")
-    let highlighter = MarkdownHighlighter()
+    let highlighter = MarkdownHighlighter(style: style)
     highlighter.highlight(storage)
     storage.delegate = highlighter
     storage.replaceCharacters(in: NSRange(location: 6, length: 0), with: "- \n")
@@ -335,7 +331,7 @@ final class MarkdownHighlighterTests: XCTestCase {
   func testOrderedMarkerHasTrailingKern() {
     let md = "1. one\n2) two"
     let storage = styled(md)
-    let expected = MarkdownHighlighter.orderedMarkerKern
+    let expected = MarkdownHighlighter(style: style).orderedMarkerKern
     for delimiter in ["1.", "2)"] {
       let loc = index(of: delimiter, in: md) + 1
       XCTAssertEqual(
@@ -347,7 +343,7 @@ final class MarkdownHighlighterTests: XCTestCase {
     var md = ""
     for n in 1...10 { md += "\(n). item \(n)\n" }
     let storage = NSTextStorage(string: md)
-    let highlighter = MarkdownHighlighter()
+    let highlighter = MarkdownHighlighter(style: style)
     highlighter.highlight(storage)
     storage.delegate = highlighter
     let before = firstLineIndent(storage, "9. item")
@@ -360,7 +356,7 @@ final class MarkdownHighlighterTests: XCTestCase {
   func testOrderedMarkerUsesBulletColor() {
     let md = "1. one\n2) two"
     let storage = styled(md)
-    let bullet = PlatformColor(Typography.colorScheme.listBullet)
+    let bullet = PlatformColor(style.colorScheme.listBullet)
     for marker in ["1.", "2)"] {
       let loc = index(of: marker, in: md)
       for offset in 0..<2 {
@@ -384,9 +380,7 @@ final class MarkdownHighlighterTests: XCTestCase {
   /// so `stampBlockBase` never records it as the item's block base and smears
   /// it across every character the next keystroke restyles.
   func testScaledMarkerFontStaysOnTheMarker() {
-    let previous = Typography.listBulletStyle
-    Typography.listBulletStyle = .disc
-    defer { Typography.listBulletStyle = previous }
+    style.listBulletStyle = .disc
 
     // Type the item, let the whole-document parse settle, then type one more
     // character: the keystroke restyles the paragraph from its recorded block
@@ -396,10 +390,10 @@ final class MarkdownHighlighterTests: XCTestCase {
 
     let content = index(of: "hello", in: "- hellox")
     XCTAssertEqual(
-      font(storage, at: content).pointSize, TextStyle.body.font.pointSize,
+      font(storage, at: content).pointSize, style.bodyFont.pointSize,
       "item text should keep the body font size after a keystroke")
     XCTAssertEqual(
-      font(storage, at: storage.length - 1).pointSize, TextStyle.body.font.pointSize,
+      font(storage, at: storage.length - 1).pointSize, style.bodyFont.pointSize,
       "the just-typed character should be the body font size")
     XCTAssertNil(
       storage.attribute(.baselineOffset, at: content, effectiveRange: nil),
@@ -452,8 +446,7 @@ final class MarkdownHighlighterTests: XCTestCase {
   /// With the experimental flag off a table is left as plain text with no
   /// model. Cell contents still get emphasis.
   func testPipeTableDisabledLeavesPlainText() {
-    Typography.tablesEnabled = false
-    defer { Typography.tablesEnabled = true }
+    style.tablesEnabled = false
     let md = "| a | b |\n| - | - |\n| **x** | 2 |"
     let storage = styled(md)
     XCTAssertNil(model(storage, at: 0), "a disabled table should carry no model")
@@ -464,7 +457,7 @@ final class MarkdownHighlighterTests: XCTestCase {
   /// describes the edited text when the edit returns.
   func testPipeTableModelIsFreshAfterAKeystroke() throws {
     let storage = NSTextStorage(string: "| a | b |\n| - | - |\n| 1 | 2 |\n\nAfter")
-    let highlighter = MarkdownHighlighter()
+    let highlighter = MarkdownHighlighter(style: style)
     highlighter.highlight(storage)
     storage.delegate = highlighter
 
@@ -509,7 +502,7 @@ final class MarkdownHighlighterTests: XCTestCase {
   /// hanging indent.
   func testDeletingMarkerRemovesIndent() {
     let storage = NSTextStorage(string: "")
-    let highlighter = MarkdownHighlighter()
+    let highlighter = MarkdownHighlighter(style: style)
     storage.delegate = highlighter
     storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "- item")
     storage.replaceCharacters(in: NSRange(location: 0, length: 2), with: "")  // drop "- "
@@ -532,7 +525,7 @@ final class MarkdownHighlighterTests: XCTestCase {
 
   func testInlineCodeInHeadingScalesWithHeading() {
     let md = "# a `code` b"
-    let expected = (font(styled(md), at: 2).pointSize * Typography.codeRatio).rounded()
+    let expected = (font(styled(md), at: 2).pointSize * style.codeRatio).rounded()
     for storage in [styled(md), typed(md)] {
       let f = font(storage, at: index(of: "code", in: md))
       XCTAssertTrue(isMonospaced(f))
@@ -584,7 +577,7 @@ final class MarkdownHighlighterTests: XCTestCase {
   /// flashes.
   private func midKeystroke(_ md: String, insert: String, at location: Int) -> NSTextStorage {
     let storage = NSTextStorage(string: md)
-    let highlighter = MarkdownHighlighter()
+    let highlighter = MarkdownHighlighter(style: style)
     highlighter.highlight(storage)
     storage.delegate = highlighter
     storage.replaceCharacters(in: NSRange(location: location, length: 0), with: insert)
@@ -602,7 +595,7 @@ final class MarkdownHighlighterTests: XCTestCase {
     let f = font(storage, at: loc)
     XCTAssertTrue(isMonospaced(f), "a # line inside a fence should stay monospaced while typing")
     XCTAssertEqual(
-      f.pointSize, TextStyle.body.font.pointSize,
+      f.pointSize, style.bodyFont.pointSize,
       "a # line inside a fence should not be sized as a heading while typing")
   }
 
@@ -612,7 +605,7 @@ final class MarkdownHighlighterTests: XCTestCase {
       let storage = styled(md)
 
       XCTAssertEqual(
-        font(storage, at: 0).pointSize, TextStyle.body.font.pointSize,
+        font(storage, at: 0).pointSize, style.bodyFont.pointSize,
         "a setext heading should stay body text")
     }
   }
@@ -643,7 +636,7 @@ final class MarkdownHighlighterTests: XCTestCase {
   func testHeadingMarkerSurvivesAKeystroke() {
     let md = "## Title"
     let storage = NSTextStorage(string: md)
-    let highlighter = MarkdownHighlighter()
+    let highlighter = MarkdownHighlighter(style: style)
     highlighter.highlight(storage)
     storage.delegate = highlighter
 
@@ -666,7 +659,7 @@ final class MarkdownHighlighterTests: XCTestCase {
   func testHeadingRevealSpanExcludesLineTerminator() {
     let md = "## Title\n\nbody"
     let storage = NSTextStorage(string: md)
-    MarkdownHighlighter().highlight(storage)
+    MarkdownHighlighter(style: style).highlight(storage)
 
     let value = storage.attribute(.markdownMarker, at: 0, effectiveRange: nil) as? NSValue
     let span = value.map { MarkerSpan.span(from: $0, markerStart: 0) }
@@ -677,13 +670,13 @@ final class MarkdownHighlighterTests: XCTestCase {
   func testDeletedHeadingMarkerRevertsOnKeystroke() {
     let md = "# Hello"
     let storage = NSTextStorage(string: md)
-    let highlighter = MarkdownHighlighter()
+    let highlighter = MarkdownHighlighter(style: style)
     highlighter.highlight(storage)
     storage.delegate = highlighter
 
     storage.replaceCharacters(in: NSRange(location: 0, length: 1), with: "")
     XCTAssertEqual(
-      font(storage, at: index(of: "Hello", in: md) - 1).pointSize, TextStyle.body.font.pointSize,
+      font(storage, at: index(of: "Hello", in: md) - 1).pointSize, style.bodyFont.pointSize,
       "deleting the `#` should drop the line back to body immediately")
   }
 
@@ -697,7 +690,7 @@ final class MarkdownHighlighterTests: XCTestCase {
 
     let f = font(storage, at: loc + 2)
     XCTAssertTrue(isMonospaced(f), "a `#` typed inside a fence is code, not a heading")
-    XCTAssertEqual(f.pointSize, TextStyle.body.font.pointSize)
+    XCTAssertEqual(f.pointSize, style.bodyFont.pointSize)
   }
 
   /// A line typed fresh into an existing fence is text the last full parse
@@ -728,7 +721,7 @@ final class MarkdownHighlighterTests: XCTestCase {
     _ edits: [(NSRange, String)], file: StaticString = #filePath, line: UInt = #line
   ) {
     let storage = NSTextStorage(string: "")
-    let highlighter = MarkdownHighlighter()
+    let highlighter = MarkdownHighlighter(style: style)
     storage.delegate = highlighter
     for (range, replacement) in edits {
       storage.replaceCharacters(in: range, with: replacement)

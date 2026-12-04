@@ -104,6 +104,8 @@ final class TableWidgetView: PlatformView {
   weak var host: TableWidgetHost?
   private(set) var model: TableModel
   private(set) var geometry: TableGeometry
+  /// Typography and colors of the cell text.
+  private(set) var style: EditorStyle
   private let scrollView = TableScrollView()
   private let gridView = TableGridView()
   private var cells: [[TableCellTextView]] = []
@@ -112,13 +114,14 @@ final class TableWidgetView: PlatformView {
     private var menuPosition: TableCellPosition?
   #endif
 
-  init(model: TableModel, geometry: TableGeometry, host: TableWidgetHost) {
+  init(model: TableModel, geometry: TableGeometry, style: EditorStyle, host: TableWidgetHost) {
     self.model = model
     self.geometry = geometry
+    self.style = style
     self.host = host
     super.init(frame: .zero)
     setUp()
-    update(model: model, geometry: geometry, force: true)
+    update(model: model, geometry: geometry, style: style, force: true)
   }
 
   @available(*, unavailable)
@@ -201,10 +204,13 @@ final class TableWidgetView: PlatformView {
   /// Shows `model`. Cell views are reused by position, so a focused cell
   /// keeps focus. A cell whose text already matches the model is left alone,
   /// which keeps its selection.
-  func update(model: TableModel, geometry: TableGeometry, force: Bool = false) {
-    let restyle = force || model !== self.model
+  func update(
+    model: TableModel, geometry: TableGeometry, style: EditorStyle, force: Bool = false
+  ) {
+    let restyle = force || model !== self.model || style != self.style
     self.model = model
     self.geometry = geometry
+    self.style = style
     let rowCount = model.rows.count
     let columnCount = model.columnCount
 
@@ -238,6 +244,7 @@ final class TableWidgetView: PlatformView {
         let roleChanged =
           cell.position != position || cell.isHeader != (row == 0)
           || cell.columnAlignment != alignment
+        cell.style = style
         cell.position = position
         cell.isHeader = row == 0
         cell.columnAlignment = alignment
@@ -382,6 +389,7 @@ final class TableCellTextView: PlatformTextView {
   var position = TableCellPosition(row: -1, column: -1)
   var isHeader = false
   var columnAlignment = TableAlignment.none
+  var style = EditorStyle.fromDefaults()
   weak var widget: TableWidgetView?
   private let cellStorage: NSTextStorage
 
@@ -447,7 +455,8 @@ final class TableCellTextView: PlatformTextView {
   /// Replaces the text, keeping the selection where it fits.
   func setCellText(_ text: String) {
     let selection = cellSelection
-    typingAttributes = TableCellStyle.attributes(isHeader: isHeader, alignment: columnAlignment)
+    typingAttributes = TableCellStyle.attributes(
+      style: style, isHeader: isHeader, alignment: columnAlignment)
     cellStorage.replaceCharacters(
       in: NSRange(location: 0, length: cellStorage.length), with: text)
     let length = cellStorage.length
@@ -462,9 +471,11 @@ final class TableCellTextView: PlatformTextView {
 
   /// Re-applies the cell style, for a role or theme change.
   func restyle() {
-    typingAttributes = TableCellStyle.attributes(isHeader: isHeader, alignment: columnAlignment)
+    typingAttributes = TableCellStyle.attributes(
+      style: style, isHeader: isHeader, alignment: columnAlignment)
     cellStorage.beginEditing()
-    TableCellStyle.apply(to: cellStorage, isHeader: isHeader, alignment: columnAlignment)
+    TableCellStyle.apply(
+      to: cellStorage, style: style, isHeader: isHeader, alignment: columnAlignment)
     cellStorage.endEditing()
   }
 
@@ -556,7 +567,8 @@ extension TableCellTextView: @preconcurrency NSTextStorageDelegate {
     range editedRange: NSRange, changeInLength delta: Int
   ) {
     guard editedMask.contains(.editedCharacters) else { return }
-    TableCellStyle.apply(to: textStorage, isHeader: isHeader, alignment: columnAlignment)
+    TableCellStyle.apply(
+      to: textStorage, style: style, isHeader: isHeader, alignment: columnAlignment)
   }
 }
 

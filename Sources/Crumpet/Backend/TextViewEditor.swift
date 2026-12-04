@@ -108,6 +108,17 @@ struct TextViewEditor: PlatformViewRepresentable {
 
   func makeCoordinator() -> Coordinator { Coordinator(text: $text, commands: commands) }
 
+  /// The style these properties describe.
+  var style: EditorStyle {
+    EditorStyle(
+      family: fontFamily, customFontName: customFontName, baseSize: fontSize,
+      colorScheme: syntaxColors, lineHeightMultiple: lineHeightMultiple,
+      titleRatio: titleRatio, codeRatio: codeRatio, revealMode: markerRevealMode,
+      tablesEnabled: tablesEnabled, listBulletStyle: listBulletStyle,
+      maxTextWidth: maxTextWidth, horizontalPadding: horizontalPadding,
+      verticalPadding: verticalPadding)
+  }
+
   @MainActor
   final class Coordinator: NSObject {
     @Binding var text: String
@@ -147,6 +158,16 @@ struct TextViewEditor: PlatformViewRepresentable {
 
     // Derives formatting from the text as Markdown on every change.
     let highlighter = MarkdownHighlighter()
+
+    /// Typography and colors in effect. Assigning it hands the new value to
+    /// the highlighter, layout manager, and text view.
+    var style = EditorStyle.fromDefaults() {
+      didSet {
+        highlighter.style = style
+        (textView?.editorLayoutManager as? EditorLayoutManager)?.style = style
+        (textView as? EditorTextView)?.style = style
+      }
+    }
 
     // Table widgets in document order, and the state that places them. See
     // `TableEditing`.
@@ -211,8 +232,8 @@ struct TextViewEditor: PlatformViewRepresentable {
     }
 
     /// Switches the editor to `family` at `size` with `lineHeightMultiple` and
-    /// `colorScheme` if any of the four isn't already active: updates the global
-    /// typography state, restyles the document so every block picks up the new
+    /// `colorScheme` if any of the four isn't already active: updates the
+    /// style, restyles the document so every block picks up the new
     /// face/scale/spacing/colors, and resets the typing attributes to match.
     /// No-op if nothing changed.
     ///
@@ -222,7 +243,7 @@ struct TextViewEditor: PlatformViewRepresentable {
     func applyFont(
       _ family: EditorFont, size: CGFloat, titleRatio: CGFloat, codeRatio: CGFloat,
       lineHeightMultiple: CGFloat, colorScheme: EditorColorScheme,
-      customFontName: String? = Typography.customFontName
+      customFontName: String? = nil
     ) {
       guard
         appliedFont != family || appliedCustomFontName != customFontName
@@ -238,16 +259,18 @@ struct TextViewEditor: PlatformViewRepresentable {
       appliedCodeRatio = codeRatio
       appliedLineHeightMultiple = lineHeightMultiple
       appliedColorScheme = colorScheme
-      Typography.current = family
-      Typography.customFontName = customFontName
-      Typography.baseSize = size
-      Typography.titleRatio = titleRatio
-      Typography.codeRatio = codeRatio
-      Typography.lineHeightMultiple = lineHeightMultiple
-      Typography.colorScheme = colorScheme
+      var next = style
+      next.family = family
+      next.customFontName = customFontName
+      next.baseSize = size
+      next.titleRatio = titleRatio
+      next.codeRatio = codeRatio
+      next.lineHeightMultiple = lineHeightMultiple
+      next.colorScheme = colorScheme
+      style = next
       guard let tv = textView, let storage = tv.optionalTextStorage else { return }
       tv.setEditorBackground(PlatformColor(colorScheme.background))
-      tv.typingAttributes = TextStyle.body.attributes
+      tv.typingAttributes = style.bodyAttributes
       highlighter.highlight(storage)
     }
 
@@ -262,7 +285,7 @@ struct TextViewEditor: PlatformViewRepresentable {
     func applyRevealMode(_ mode: MarkerRevealMode) {
       guard appliedRevealMode != mode else { return }
       appliedRevealMode = mode
-      Typography.revealMode = mode
+      style.revealMode = mode
       guard let tv = textView, let storage = tv.optionalTextStorage, storage.length > 0 else {
         return
       }
@@ -281,10 +304,10 @@ struct TextViewEditor: PlatformViewRepresentable {
     /// stamps during styling). So this restyles the whole document for the
     /// attributes, then invalidates every glyph so the new marker glyph is
     /// regenerated even on markers whose attributes did not change.
-    func applyListBulletStyle(_ style: ListBulletStyle) {
-      guard appliedListBulletStyle != style else { return }
-      appliedListBulletStyle = style
-      Typography.listBulletStyle = style
+    func applyListBulletStyle(_ bullet: ListBulletStyle) {
+      guard appliedListBulletStyle != bullet else { return }
+      appliedListBulletStyle = bullet
+      style.listBulletStyle = bullet
       guard let tv = textView, let storage = tv.optionalTextStorage, storage.length > 0 else {
         return
       }
@@ -298,12 +321,12 @@ struct TextViewEditor: PlatformViewRepresentable {
 
     /// Turns table rendering on or off, if it isn't already in that state.
     /// Tables are a parse-time decision (`MarkdownHighlighter` reads
-    /// `Typography.tablesEnabled` as it styles each block), so this restyles
+    /// `EditorStyle.tablesEnabled` as it styles each block), so this restyles
     /// the whole document to switch every table over.
     func applyTablesEnabled(_ enabled: Bool) {
       guard appliedTablesEnabled != enabled else { return }
       appliedTablesEnabled = enabled
-      Typography.tablesEnabled = enabled
+      style.tablesEnabled = enabled
       guard let tv = textView, let storage = tv.optionalTextStorage else { return }
       highlighter.highlight(storage)
     }
@@ -337,18 +360,20 @@ struct TextViewEditor: PlatformViewRepresentable {
     /// reuses the scheme already in effect rather than reverting the document to
     /// the default one for the length of a drag.
     private func applySettings(_ settings: EditorSettings) {
+      let target = EditorStyle(
+        settings: settings, colorScheme: appliedColorScheme ?? style.colorScheme,
+        customFontName: style.customFontName)
       applyFont(
-        settings.font, size: CGFloat(settings.fontSize),
-        titleRatio: CGFloat(settings.titleRatio), codeRatio: CGFloat(settings.codeRatio),
-        lineHeightMultiple: CGFloat(settings.lineHeight),
-        colorScheme: appliedColorScheme ?? Typography.colorScheme)
-      applyRevealMode(settings.markerRevealMode)
-      applyTablesEnabled(settings.experimentalTables)
-      applyListBulletStyle(settings.listBullet)
+        target.family, size: target.baseSize, titleRatio: target.titleRatio,
+        codeRatio: target.codeRatio, lineHeightMultiple: target.lineHeightMultiple,
+        colorScheme: target.colorScheme, customFontName: target.customFontName)
+      applyRevealMode(target.revealMode)
+      applyTablesEnabled(target.tablesEnabled)
+      applyListBulletStyle(target.listBulletStyle)
       listIndent = settings.listIndent
-      applyMaxTextWidth(CGFloat(settings.maxWidth))
-      applyHorizontalPadding(CGFloat(settings.horizontalPadding))
-      applyVerticalPadding(CGFloat(settings.verticalPadding))
+      applyMaxTextWidth(target.maxTextWidth)
+      applyHorizontalPadding(target.horizontalPadding)
+      applyVerticalPadding(target.verticalPadding)
       redisplay()
     }
 
@@ -364,14 +389,14 @@ struct TextViewEditor: PlatformViewRepresentable {
     }
 
     /// Changes the centered column's max width, if it isn't already active.
-    /// `EditorTextView` recomputes its centering inset from `Typography
-    /// .maxTextWidth` on every resize/layout pass already; this just forces
-    /// that recomputation once more for a width change with no resize behind
-    /// it (e.g. a settings change while the window sits still).
+    /// `EditorTextView` recomputes its centering inset from
+    /// `EditorStyle.maxTextWidth` on every resize/layout pass already; this
+    /// just forces that recomputation once more for a width change with no
+    /// resize behind it (e.g. a settings change while the window sits still).
     func applyMaxTextWidth(_ width: CGFloat) {
       guard appliedMaxTextWidth != width else { return }
       appliedMaxTextWidth = width
-      Typography.maxTextWidth = width
+      style.maxTextWidth = width
       (textView as? EditorTextView)?.updateTextContainerInset()
     }
 
@@ -381,7 +406,7 @@ struct TextViewEditor: PlatformViewRepresentable {
     func applyHorizontalPadding(_ padding: CGFloat) {
       guard appliedHorizontalPadding != padding else { return }
       appliedHorizontalPadding = padding
-      Typography.horizontalPadding = padding
+      style.horizontalPadding = padding
       (textView as? EditorTextView)?.updateTextContainerInset()
     }
 
@@ -391,7 +416,7 @@ struct TextViewEditor: PlatformViewRepresentable {
     func applyVerticalPadding(_ padding: CGFloat) {
       guard appliedVerticalPadding != padding else { return }
       appliedVerticalPadding = padding
-      Typography.verticalPadding = padding
+      style.verticalPadding = padding
       (textView as? EditorTextView)?.updateTextContainerInset()
     }
 
@@ -659,7 +684,7 @@ struct TextViewEditor: PlatformViewRepresentable {
     /// leaves a list. The caret on an empty last line is drawn with the typing
     /// attributes, and the text view copies them from the item line above.
     private func resetTypingAttributes() {
-      textView?.typingAttributes = TextStyle.body.attributes
+      textView?.typingAttributes = style.bodyAttributes
     }
 
     /// `listIndent` clamped to `Typography.listIndentRange`.

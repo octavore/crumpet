@@ -82,11 +82,11 @@ final class TableModel: NSObject {
 
   /// Column widths and row heights for a table laid out in `maxWidth`.
   @MainActor
-  func geometry(maxWidth: CGFloat) -> TableGeometry {
+  func geometry(maxWidth: CGFloat, style: EditorStyle) -> TableGeometry {
     if let cachedGeometry, abs(cachedGeometry.width - maxWidth) < 0.5 {
       return cachedGeometry.geometry
     }
-    let geometry = TableGeometry.measure(self, maxWidth: maxWidth)
+    let geometry = TableGeometry.measure(self, maxWidth: maxWidth, style: style)
     cachedGeometry = (maxWidth, geometry)
     return geometry
   }

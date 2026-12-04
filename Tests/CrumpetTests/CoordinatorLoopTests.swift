@@ -36,7 +36,7 @@ final class CoordinatorLoopTests: XCTestCase {
 
       let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
       tv.isRichText = true
-      tv.typingAttributes = TextStyle.body.attributes
+      tv.typingAttributes = EditorStyle().bodyAttributes
       tv.delegate = coordinator
       tv.textStorage?.delegate = coordinator.highlighter
       coordinator.textView = tv

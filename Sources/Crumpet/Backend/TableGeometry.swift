@@ -64,7 +64,9 @@ struct TableGeometry: Equatable {
   }
 
   @MainActor
-  static func measure(_ model: TableModel, maxWidth: CGFloat) -> TableGeometry {
+  static func measure(_ model: TableModel, maxWidth: CGFloat, style: EditorStyle)
+    -> TableGeometry
+  {
     let limit = max(minColumnWidth, min(maxColumnWidth, maxWidth - 2 * border))
     let grid = model.grid
     var widths: [CGFloat] = []
@@ -72,7 +74,7 @@ struct TableGeometry: Equatable {
       var natural: CGFloat = 0
       for (row, cells) in grid.enumerated() {
         let size = TableCellMeasurer.size(
-          of: cells[column], isHeader: row == 0, alignment: .none, width: nil)
+          of: cells[column], style: style, isHeader: row == 0, alignment: .none, width: nil)
         natural = max(natural, size.width)
       }
       widths.append(min(limit, max(minColumnWidth, (natural + 2 * horizontalInset).rounded(.up))))
@@ -82,8 +84,8 @@ struct TableGeometry: Equatable {
       var height: CGFloat = 0
       for column in 0..<model.columnCount {
         let size = TableCellMeasurer.size(
-          of: cells[column], isHeader: row == 0, alignment: model.alignments[column],
-          width: widths[column] - 2 * horizontalInset)
+          of: cells[column], style: style, isHeader: row == 0,
+          alignment: model.alignments[column], width: widths[column] - 2 * horizontalInset)
         height = max(height, size.height)
       }
       heights.append((height + 2 * verticalInset).rounded(.up))
@@ -98,37 +100,41 @@ enum TableCellStyle {
   /// Inline styler for cell text, separate from any document highlighter.
   private static let styler = MarkdownHighlighter()
 
-  static func font(isHeader: Bool) -> PlatformFont {
-    let body = TextStyle.body.font
+  static func font(style: EditorStyle, isHeader: Bool) -> PlatformFont {
+    let body = style.bodyFont
     return isHeader ? body.with(traits: body.traits.union(.boldTrait)) : body
   }
 
-  static func attributes(isHeader: Bool, alignment: TableAlignment)
+  static func attributes(style: EditorStyle, isHeader: Bool, alignment: TableAlignment)
     -> [NSAttributedString.Key: Any]
   {
-    let style = NSMutableParagraphStyle()
-    style.lineSpacing = 2
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.lineSpacing = 2
     switch alignment {
-    case .none, .left: style.alignment = .natural
-    case .center: style.alignment = .center
-    case .right: style.alignment = .right
+    case .none, .left: paragraph.alignment = .natural
+    case .center: paragraph.alignment = .center
+    case .right: paragraph.alignment = .right
     }
     return [
-      .font: font(isHeader: isHeader),
-      .paragraphStyle: style,
-      .foregroundColor: PlatformColor(Typography.colorScheme.text),
+      .font: font(style: style, isHeader: isHeader),
+      .paragraphStyle: paragraph,
+      .foregroundColor: PlatformColor(style.colorScheme.text),
     ]
   }
 
   /// Restyles all of `storage` as a cell. Inline Markdown is styled and its
   /// markers are dimmed. Only attributes change, so this is safe to call from
   /// text storage edit processing.
-  static func apply(to storage: NSTextStorage, isHeader: Bool, alignment: TableAlignment) {
+  static func apply(
+    to storage: NSTextStorage, style: EditorStyle, isHeader: Bool, alignment: TableAlignment
+  ) {
     let full = NSRange(location: 0, length: storage.length)
     guard full.length > 0 else { return }
-    storage.setAttributes(attributes(isHeader: isHeader, alignment: alignment), range: full)
+    storage.setAttributes(
+      attributes(style: style, isHeader: isHeader, alignment: alignment), range: full)
+    styler.style = style
     styler.styleInlineText(in: storage)
-    let dimmed = PlatformColor(Typography.colorScheme.text).withAlphaComponent(0.4)
+    let dimmed = PlatformColor(style.colorScheme.text).withAlphaComponent(0.4)
     storage.enumerateAttribute(.markdownMarker, in: full) { value, range, _ in
       if value != nil { storage.addAttribute(.foregroundColor, value: dimmed, range: range) }
     }
@@ -153,13 +159,14 @@ enum TableCellMeasurer {
 
   /// Size of `text` laid out `width` wide, or on one line if `width` is nil.
   /// Empty text measures as one line with no width.
-  static func size(of text: String, isHeader: Bool, alignment: TableAlignment, width: CGFloat?)
-    -> CGSize
-  {
+  static func size(
+    of text: String, style: EditorStyle, isHeader: Bool, alignment: TableAlignment,
+    width: CGFloat?
+  ) -> CGSize {
     let manager = layoutManager
     let sample = text.isEmpty ? "X" : text
     storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: sample)
-    TableCellStyle.apply(to: storage, isHeader: isHeader, alignment: alignment)
+    TableCellStyle.apply(to: storage, style: style, isHeader: isHeader, alignment: alignment)
     container.size = CGSize(width: max(1, width ?? 1e7), height: 1e7)
     manager.ensureLayout(for: container)
     let used = manager.usedRect(for: container).size

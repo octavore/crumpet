@@ -15,7 +15,7 @@ final class TypingDiagnosticsTests: XCTestCase {
   #if canImport(AppKit)
     private func type(_ markdown: String) -> (tv: NSTextView, storage: NSTextStorage) {
       let tv = NSTextView(frame: .zero)
-      tv.typingAttributes = TextStyle.body.attributes
+      tv.typingAttributes = EditorStyle().bodyAttributes
       let highlighter = MarkdownHighlighter()
       let storage = tv.textStorage!
       storage.delegate = highlighter

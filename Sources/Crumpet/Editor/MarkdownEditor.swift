@@ -108,17 +108,18 @@ public struct MarkdownEditor: View {
   /// Colors are not included; use ``editorColorScheme(_:)`` for those.
   public func editorSettings(_ settings: EditorSettings) -> MarkdownEditor {
     var copy = self
-    copy.font = settings.font
-    copy.fontSize = CGFloat(settings.fontSize)
-    copy.lineHeightMultiple = CGFloat(settings.lineHeight)
-    copy.titleRatio = CGFloat(settings.titleRatio)
-    copy.codeRatio = CGFloat(settings.codeRatio)
-    copy.maxTextWidth = CGFloat(settings.maxWidth)
-    copy.horizontalPadding = CGFloat(settings.horizontalPadding)
-    copy.verticalPadding = CGFloat(settings.verticalPadding)
-    copy.markerRevealMode = settings.markerRevealMode
-    copy.tablesEnabled = settings.experimentalTables
-    copy.listBulletStyle = settings.listBullet
+    let style = EditorStyle(settings: settings)
+    copy.font = style.family
+    copy.fontSize = style.baseSize
+    copy.lineHeightMultiple = style.lineHeightMultiple
+    copy.titleRatio = style.titleRatio
+    copy.codeRatio = style.codeRatio
+    copy.maxTextWidth = style.maxTextWidth
+    copy.horizontalPadding = style.horizontalPadding
+    copy.verticalPadding = style.verticalPadding
+    copy.markerRevealMode = style.revealMode
+    copy.tablesEnabled = style.tablesEnabled
+    copy.listBulletStyle = style.listBulletStyle
     copy.listIndent = settings.listIndent
     return copy
   }

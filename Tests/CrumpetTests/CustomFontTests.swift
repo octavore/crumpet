@@ -6,24 +6,24 @@ import Testing
 @Suite(.serialized)
 struct CustomFontTests {
   @Test func customFontReplacesTypefaceAndCode() {
-    Typography.customFontName = "Courier"
-    defer { Typography.customFontName = nil }
+    var style = EditorStyle()
+    style.customFontName = "Courier"
 
-    #expect(TextStyle.body.font.fontName == "Courier")
-    #expect(TextStyle.title.font.fontName == "Courier")
-    #expect(Typography.codeFont(ofSize: 14).fontName == "Courier")
+    #expect(style.bodyFont.fontName == "Courier")
+    #expect(TextStyle.title.font(in: style).fontName == "Courier")
+    #expect(style.codeFont(ofSize: 14).fontName == "Courier")
   }
 
   @Test func unknownCustomFontFallsBackToTypeface() {
-    Typography.customFontName = "No Such Font"
-    defer { Typography.customFontName = nil }
+    var style = EditorStyle()
+    style.customFontName = "No Such Font"
 
-    #expect(TextStyle.body.font.fontName != "No Such Font")
+    #expect(style.bodyFont.fontName != "No Such Font")
   }
 
   @Test func noCustomFontKeepsSystemFonts() {
-    Typography.customFontName = nil
+    let style = EditorStyle()
 
-    #expect(TextStyle.body.font.fontName != "Courier")
+    #expect(style.bodyFont.fontName != "Courier")
   }
 }

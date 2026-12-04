@@ -17,19 +17,11 @@ final class CodeSyntaxHighlightingTests: XCTestCase {
       keyword: .red, string: .green, number: .blue, comment: .yellow, function: .orange,
       property: .purple))
 
-  override func setUp() {
-    super.setUp()
-    Typography.colorScheme = scheme
-  }
-
-  override func tearDown() {
-    Typography.colorScheme = .standard
-    super.tearDown()
-  }
-
   private func styled(_ markdown: String) -> NSTextStorage {
+    var style = EditorStyle()
+    style.colorScheme = scheme
     let storage = NSTextStorage(string: markdown)
-    MarkdownHighlighter().highlight(storage)
+    MarkdownHighlighter(style: style).highlight(storage)
     return storage
   }
 

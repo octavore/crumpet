@@ -18,7 +18,7 @@ extension TextViewEditor.Coordinator: TableWidgetHost {
   /// Places the widgets on the next main loop pass. Called after every
   /// layout pass.
   func scheduleTableSync() {
-    guard !tableSyncScheduled, Typography.tablesEnabled || !tableWidgets.isEmpty else { return }
+    guard !tableSyncScheduled, style.tablesEnabled || !tableWidgets.isEmpty else { return }
     tableSyncScheduled = true
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated { self?.syncTables() }
@@ -57,13 +57,13 @@ extension TextViewEditor.Coordinator: TableWidgetHost {
     let available = container.size.width - 2 * padding
     let origin = tv.editorTextContainerOrigin
     for (index, model) in models.enumerated() {
-      let geometry = model.geometry(maxWidth: available)
+      let geometry = model.geometry(maxWidth: available, style: style)
       let widget: TableWidgetView
       if index < tableWidgets.count {
         widget = tableWidgets[index]
-        widget.update(model: model, geometry: geometry)
+        widget.update(model: model, geometry: geometry, style: style)
       } else {
-        widget = TableWidgetView(model: model, geometry: geometry, host: self)
+        widget = TableWidgetView(model: model, geometry: geometry, style: style, host: self)
         tv.addSubview(widget)
         tableWidgets.append(widget)
       }
@@ -123,7 +123,7 @@ extension TextViewEditor.Coordinator: TableWidgetHost {
   /// table does in `MarkerRevealMode.always`. In other modes only the table
   /// chosen with "Edit as Markdown" does.
   func isTableRaw(_ table: TableModel) -> Bool {
-    Typography.revealMode == .always || table.range.location == rawTableStart
+    style.revealMode == .always || table.range.location == rawTableStart
   }
 
   /// Shows `model` as Markdown source with the editor caret at the end of the

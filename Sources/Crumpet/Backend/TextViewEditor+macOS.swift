@@ -49,7 +49,7 @@
       tv.setEditorBackground(NSColor(syntaxColors.background))
       tv.textContainerInset = NSSize(
         width: horizontalPadding, height: verticalPadding)
-      tv.typingAttributes = TextStyle.body.attributes
+      tv.typingAttributes = style.bodyAttributes
       tv.isVerticallyResizable = true
       tv.isHorizontallyResizable = false
       tv.autoresizingMask = [.width]
@@ -96,19 +96,7 @@
         })
       // Seed the applied face and size so the first updateNSView only restyles
       // if the saved typography differs from the typing attributes set above.
-      Typography.current = fontFamily
-      Typography.customFontName = customFontName
-      Typography.baseSize = fontSize
-      Typography.titleRatio = titleRatio
-      Typography.codeRatio = codeRatio
-      Typography.lineHeightMultiple = lineHeightMultiple
-      Typography.colorScheme = syntaxColors
-      Typography.revealMode = markerRevealMode
-      Typography.tablesEnabled = tablesEnabled
-      Typography.listBulletStyle = listBulletStyle
-      Typography.maxTextWidth = maxTextWidth
-      Typography.horizontalPadding = horizontalPadding
-      Typography.verticalPadding = verticalPadding
+      context.coordinator.style = style
       context.coordinator.appliedFont = fontFamily
       context.coordinator.appliedCustomFontName = customFontName
       context.coordinator.appliedSize = fontSize
@@ -235,6 +223,9 @@
   /// system instead of dumping in foreign fonts and attachments, and keeps the
   /// text in a centered, readable column while filling the scroll view.
   final class EditorTextView: NSTextView {
+    /// Column width, padding, and fonts. Set by the editor coordinator.
+    var style = EditorStyle.fromDefaults()
+
     // Above the column width only the centering inset changes, not the text
     // layout. Without this, the view blits its cached bitmap during a live
     // resize and only re-centers once resizing stops; opting out forces a
@@ -250,15 +241,15 @@
     }
 
     /// Recomputes the centering inset from the current width and
-    /// `Typography.maxTextWidth`. Called on every resize, and once more by
+    /// `style.maxTextWidth`. Called on every resize, and once more by
     /// `Coordinator.applyMaxTextWidth` when the max width itself changes
     /// without a resize behind it (e.g. a live settings change).
     func updateTextContainerInset() {
-      let inset = max(Typography.horizontalPadding, (bounds.width - Typography.maxTextWidth) / 2)
+      let inset = max(style.horizontalPadding, (bounds.width - style.maxTextWidth) / 2)
       if abs(textContainerInset.width - inset) > 0.5
-        || abs(textContainerInset.height - Typography.verticalPadding) > 0.5
+        || abs(textContainerInset.height - style.verticalPadding) > 0.5
       {
-        textContainerInset = NSSize(width: inset, height: Typography.verticalPadding)
+        textContainerInset = NSSize(width: inset, height: style.verticalPadding)
       }
     }
 
@@ -276,7 +267,7 @@
         super.paste(sender)
         return
       }
-      let clean = TextStyle.sanitize(pasted: pasted)
+      let clean = TextStyle.sanitize(pasted: pasted, in: style)
       // insertText routes through undo and fires textDidChange, syncing
       // the binding, just like the user typing the text.
       insertText(clean, replacementRange: selectedRange())

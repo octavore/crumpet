@@ -37,10 +37,10 @@ extension MarkdownHighlighter {
     switch node.nodeType ?? "" {
     case "strong_emphasis":
       addTrait(.boldTrait, to: range, in: storage)
-      addColor(Typography.colorScheme.bold, to: range, in: storage)
+      addColor(style.colorScheme.bold, to: range, in: storage)
     case "emphasis":
       addTrait(.italicTrait, to: range, in: storage)
-      addColor(Typography.colorScheme.italic, to: range, in: storage)
+      addColor(style.colorScheme.italic, to: range, in: storage)
     case "code_span":
       applyCode(to: range, in: storage, inline: true)
     case "strikethrough":
@@ -48,7 +48,9 @@ extension MarkdownHighlighter {
         .strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
     case "inline_link", "shortcut_link", "full_reference_link", "collapsed_reference_link",
       "image", "uri_autolink", "email_autolink":
-      addColor(Typography.colorScheme.link, to: range, in: storage)
+      addColor(style.colorScheme.link, to: range, in: storage)
+      tagLinkDestination(
+        node, range: range, inlineByteBase: inlineByteBase, docBase: docBase, in: storage)
       if node.nodeType == "image" {
         // A fresh token per image keeps back to back images in separate runs.
         storage.addAttribute(.imageChip, value: NSObject(), range: range)

@@ -67,7 +67,7 @@ extension MarkdownHighlighter {
         stop.pointee = true
       }
     }
-    return found ?? TextStyle.body.attributes
+    return found ?? style.bodyAttributes
   }
 
   // MARK: Deferred full parse (on idle)

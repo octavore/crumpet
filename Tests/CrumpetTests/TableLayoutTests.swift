@@ -13,20 +13,15 @@
     private nonisolated(unsafe) static var coordinatorKey = 0
     private nonisolated(unsafe) static var storageKey = 0
 
-    override func setUp() {
-      super.setUp()
-      Typography.tablesEnabled = true
-    }
-
-    override func tearDown() {
-      Typography.tablesEnabled = Typography.defaultTablesEnabled
-      super.tearDown()
-    }
+    /// Reveal mode of the stacks `makeStack` builds.
+    private var revealMode = MarkerRevealMode.span
 
     private func makeStack(_ markdown: String) -> (NSTextView, TextViewEditor.Coordinator) {
       var backing = markdown
       let binding = Binding(get: { backing }, set: { backing = $0 })
       let coordinator = TextViewEditor.Coordinator(text: binding, commands: EditorCommands())
+      coordinator.style.tablesEnabled = true
+      coordinator.style.revealMode = revealMode
 
       let storage = NSTextStorage(string: markdown)
       let layoutManager = EditorLayoutManager()
@@ -80,12 +75,13 @@
     /// The table lays out as one line the height of the table, and the next
     /// line starts immediately below it.
     func testTableReservesItsHeight() throws {
-      let (tv, _) = makeStack(markdown)
+      let (tv, coordinator) = makeStack(markdown)
       let start = index(of: "| Shortcut", in: tv)
       let model = try table(tv, at: start)
       let container = tv.textContainer!
       let geometry = model.geometry(
-        maxWidth: container.size.width - 2 * container.lineFragmentPadding)
+        maxWidth: container.size.width - 2 * container.lineFragmentPadding,
+        style: coordinator.style)
 
       let line = fragment(tv, at: start)
       XCTAssertEqual(line.height, geometry.lineHeight, accuracy: 0.5)
@@ -100,9 +96,8 @@
     /// The table source does not draw in the concealing reveal modes, even
     /// with the caret on it.
     func testTableSourceIsConcealed() throws {
-      defer { Typography.revealMode = .span }
       for mode in [MarkerRevealMode.span, .line] {
-        Typography.revealMode = mode
+        revealMode = mode
         let (tv, _) = makeStack(markdown)
         let model = try table(tv, at: index(of: "| Shortcut", in: tv))
         tv.setSelectedRange(NSRange(location: model.range.location + 3, length: 0))
@@ -123,8 +118,7 @@
 
     /// With every marker revealed, tables show as Markdown source too.
     func testAlwaysRevealShowsTableSource() throws {
-      Typography.revealMode = .always
-      defer { Typography.revealMode = .span }
+      revealMode = .always
       let (tv, coordinator) = makeStack(markdown)
       let start = index(of: "| Shortcut", in: tv)
       XCTAssertTrue(coordinator.tableWidgets.isEmpty)

@@ -15,11 +15,6 @@
     private nonisolated(unsafe) static var coordinatorKey = 0
     private nonisolated(unsafe) static var storageKey = 0
 
-    override func tearDown() {
-      Typography.listBulletStyle = Typography.defaultListBulletStyle
-      super.tearDown()
-    }
-
     private func makeStack(_ markdown: String) -> NSTextView {
       var backing = markdown
       let binding = Binding(get: { backing }, set: { backing = $0 })
@@ -56,13 +51,13 @@
       let tv = makeStack("- item")
       let storage = tv.textStorage!
       let markerFont = storage.attribute(.font, at: 0, effectiveRange: nil) as! NSFont
-      XCTAssertEqual(markerFont.pointSize, TextStyle.body.font.pointSize)
+      XCTAssertEqual(markerFont.pointSize, EditorStyle().bodyFont.pointSize)
 
       coordinator(tv).applyListBulletStyle(.disc)
 
       let enlarged = storage.attribute(.font, at: 0, effectiveRange: nil) as! NSFont
       XCTAssertGreaterThan(
-        enlarged.pointSize, TextStyle.body.font.pointSize,
+        enlarged.pointSize, EditorStyle().bodyFont.pointSize,
         "the marker font should scale up as soon as the style changes")
       XCTAssertNotNil(
         storage.attribute(.listBulletMarker, at: 0, effectiveRange: nil),
@@ -189,7 +184,7 @@
 
       let restored = storage.attribute(.font, at: 0, effectiveRange: nil) as! NSFont
       XCTAssertEqual(
-        restored.pointSize, TextStyle.body.font.pointSize,
+        restored.pointSize, EditorStyle().bodyFont.pointSize,
         "the marker font should return to body size")
       XCTAssertNil(storage.attribute(.baselineOffset, at: 0, effectiveRange: nil))
     }

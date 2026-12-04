@@ -40,7 +40,7 @@
       // attribute-only edits made there bypass textViewDidChange, so the
       // binding catches up on the next text change.
       tv.allowsEditingTextAttributes = true
-      tv.typingAttributes = TextStyle.body.attributes
+      tv.typingAttributes = style.bodyAttributes
       // The highlighter is the storage's delegate: every character edit routes
       // through its didProcessEditing, the single trigger for restyling.
       tv.textStorage.delegate = context.coordinator.highlighter
@@ -51,19 +51,7 @@
       context.coordinator.observeKeyboard(for: tv)
       // Seed the applied face and size so the first updateUIView only restyles
       // if the saved typography differs from the typing attributes set above.
-      Typography.current = fontFamily
-      Typography.customFontName = customFontName
-      Typography.baseSize = fontSize
-      Typography.titleRatio = titleRatio
-      Typography.codeRatio = codeRatio
-      Typography.lineHeightMultiple = lineHeightMultiple
-      Typography.colorScheme = syntaxColors
-      Typography.revealMode = markerRevealMode
-      Typography.tablesEnabled = tablesEnabled
-      Typography.listBulletStyle = listBulletStyle
-      Typography.maxTextWidth = maxTextWidth
-      Typography.horizontalPadding = horizontalPadding
-      Typography.verticalPadding = verticalPadding
+      context.coordinator.style = style
       context.coordinator.appliedFont = fontFamily
       context.coordinator.appliedCustomFontName = customFontName
       context.coordinator.appliedSize = fontSize
@@ -253,6 +241,9 @@
   /// text in a centered, readable column on wide (iPad) layouts, and opts out
   /// of intrinsic content sizing so SwiftUI lets it scroll.
   final class EditorTextView: UITextView {
+    /// Column width, padding, and fonts. Set by the editor coordinator.
+    var style = EditorStyle.fromDefaults()
+
     override var intrinsicContentSize: CGSize {
       CGSize(width: UIView.noIntrinsicMetric, height: UIView.noIntrinsicMetric)
     }
@@ -275,17 +266,17 @@
     }
 
     /// Recomputes the centering inset from the current width and
-    /// `Typography.maxTextWidth`. Called on every layout pass, and once more
+    /// `style.maxTextWidth`. Called on every layout pass, and once more
     /// by `Coordinator.applyMaxTextWidth` when the max width itself changes
     /// without a layout pass behind it (e.g. a live settings change).
     func updateTextContainerInset() {
-      let inset = max(Typography.horizontalPadding, (bounds.width - Typography.maxTextWidth) / 2)
+      let inset = max(style.horizontalPadding, (bounds.width - style.maxTextWidth) / 2)
       if abs(textContainerInset.left - inset) > 0.5
-        || abs(textContainerInset.top - Typography.verticalPadding) > 0.5
+        || abs(textContainerInset.top - style.verticalPadding) > 0.5
       {
         textContainerInset = UIEdgeInsets(
-          top: Typography.verticalPadding, left: inset,
-          bottom: Typography.verticalPadding, right: inset)
+          top: style.verticalPadding, left: inset,
+          bottom: style.verticalPadding, right: inset)
       }
     }
 
@@ -325,7 +316,7 @@
         super.paste(sender)
         return
       }
-      let clean = TextStyle.sanitize(pasted: pasted)
+      let clean = TextStyle.sanitize(pasted: pasted, in: style)
       let range = selectedRange
       textStorage.replaceCharacters(in: range, with: clean)
       selectedRange = NSRange(location: range.location + clean.length, length: 0)

@@ -22,7 +22,7 @@ final class ListContinuationTests: XCTestCase {
       let binding = Binding(get: { stored }, set: { stored = $0 })
       let coord = TextViewEditor.Coordinator(text: binding, commands: EditorCommands())
       let tv = NSTextView(frame: .zero)
-      tv.typingAttributes = TextStyle.body.attributes
+      tv.typingAttributes = EditorStyle().bodyAttributes
       tv.textStorage?.delegate = coord.highlighter
       coord.textView = tv
       tv.textStorage?.replaceCharacters(in: NSRange(location: 0, length: 0), with: text)
