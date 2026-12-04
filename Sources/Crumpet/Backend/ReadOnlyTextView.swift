@@ -41,7 +41,8 @@ struct ReadOnlyTextView: PlatformViewRepresentable {
     ) {
       images.provider = imageProvider
       images.onLoad = { [weak self] _ in
-        self?.rendered = nil
+        // Draw the picture now. The binding makes SwiftUI measure the view again.
+        self?.draw()
         imageLoads.wrappedValue += 1
       }
       if let rendered, rendered.markdown == markdown, rendered.style == style,
@@ -53,8 +54,14 @@ struct ReadOnlyTextView: PlatformViewRepresentable {
         renderer = MarkdownRenderer(style: style, appearance: appearance, images: images)
       }
       rendered = (markdown, style, appearance)
+      draw()
+    }
+
+    /// Replaces the text storage contents with the render of the last input.
+    private func draw() {
+      guard let rendered else { return }
       storage?.setAttributedString(
-        renderer?.attributedString(from: markdown) ?? NSAttributedString())
+        renderer?.attributedString(from: rendered.markdown) ?? NSAttributedString())
     }
   }
 
