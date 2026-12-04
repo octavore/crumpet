@@ -111,6 +111,32 @@ final class MarkdownRendererTests: XCTestCase {
     XCTAssertEqual(render(table).string, table)
   }
 
+  func testBlockImageBecomesAttachmentOnceLoaded() async {
+    let png = Data(
+      base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )!
+    let images = ImageStore()
+    images.provider = { _ in png }
+    let loaded = expectation(description: "image loads")
+    images.onLoad = { _ in loaded.fulfill() }
+    let renderer = MarkdownRenderer(
+      style: EditorStyle(settings: EditorSettings(), colorScheme: scheme, customFontName: nil),
+      appearance: .system, images: images)
+
+    let markdown = "before\n\n![alt](a.png)\n\nafter"
+    XCTAssertEqual(renderer.attributedString(from: markdown).string, markdown)
+    await fulfillment(of: [loaded], timeout: 5)
+
+    let output = renderer.attributedString(from: markdown)
+    XCTAssertEqual(output.string, "before\n\n\u{FFFC}\n\nafter")
+    XCTAssertTrue(
+      output.attribute(.attachment, at: 8, effectiveRange: nil) is ImageAttachment)
+
+    let inline = renderer.attributedString(from: "text ![alt](a.png) text")
+    XCTAssertEqual(inline.string, "text ![alt](a.png) text")
+  }
+
   func testEditorOnlyAttributesAreStripped() {
     let output = render(
       "# Head\n\n- **a** [l](https://x.y) `c`\n\n![i](a.png)\n\n```json\n{}\n```\n",

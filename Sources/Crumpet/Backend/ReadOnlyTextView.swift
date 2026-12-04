@@ -16,6 +16,9 @@ struct ReadOnlyTextView: PlatformViewRepresentable {
   let markdown: String
   let style: EditorStyle
   let appearance: EditorAppearance
+  let imageProvider: ImageStore.Provider?
+  /// Incremented when a picture loads, so SwiftUI lays the view out again.
+  @Binding var imageLoads: Int
 
   func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -26,19 +29,28 @@ struct ReadOnlyTextView: PlatformViewRepresentable {
     /// the hand-built stack needs an owner.
     var storage: NSTextStorage?
     var renderer: MarkdownRenderer?
+    /// Pictures for block images. Kept across renderers, so a style change
+    /// does not load them again.
+    let images = ImageStore()
     var rendered: (markdown: String, style: EditorStyle, appearance: EditorAppearance)?
 
     /// Shows `markdown` in `storage`, unless it already shows this input.
     func render(
-      _ markdown: String, style: EditorStyle, appearance: EditorAppearance
+      _ markdown: String, style: EditorStyle, appearance: EditorAppearance,
+      imageProvider: ImageStore.Provider?, imageLoads: Binding<Int>
     ) {
+      images.provider = imageProvider
+      images.onLoad = { [weak self] _ in
+        self?.rendered = nil
+        imageLoads.wrappedValue += 1
+      }
       if let rendered, rendered.markdown == markdown, rendered.style == style,
         rendered.appearance == appearance
       {
         return
       }
       if rendered?.style != style || rendered?.appearance != appearance || renderer == nil {
-        renderer = MarkdownRenderer(style: style, appearance: appearance)
+        renderer = MarkdownRenderer(style: style, appearance: appearance, images: images)
       }
       rendered = (markdown, style, appearance)
       storage?.setAttributedString(
@@ -107,13 +119,17 @@ struct ReadOnlyTextView: PlatformViewRepresentable {
         default: .unspecified
         }
       tv.linkTextAttributes = linkAttributes()
-      context.coordinator.render(markdown, style: style, appearance: appearance)
+      context.coordinator.render(
+        markdown, style: style, appearance: appearance, imageProvider: imageProvider,
+        imageLoads: $imageLoads)
     }
 
     func sizeThatFits(
       _ proposal: ProposedViewSize, uiView tv: UITextView, context: Context
     ) -> CGSize? {
-      context.coordinator.render(markdown, style: style, appearance: appearance)
+      context.coordinator.render(
+        markdown, style: style, appearance: appearance, imageProvider: imageProvider,
+        imageLoads: $imageLoads)
       return Self.size(of: tv.textContainer, proposal: proposal)
     }
   #elseif canImport(AppKit)
@@ -135,13 +151,17 @@ struct ReadOnlyTextView: PlatformViewRepresentable {
         tv.appearance = name.flatMap { NSAppearance(named: $0) }
       }
       tv.linkTextAttributes = linkAttributes().merging([.cursor: NSCursor.pointingHand]) { $1 }
-      context.coordinator.render(markdown, style: style, appearance: appearance)
+      context.coordinator.render(
+        markdown, style: style, appearance: appearance, imageProvider: imageProvider,
+        imageLoads: $imageLoads)
     }
 
     func sizeThatFits(
       _ proposal: ProposedViewSize, nsView tv: NSTextView, context: Context
     ) -> CGSize? {
-      context.coordinator.render(markdown, style: style, appearance: appearance)
+      context.coordinator.render(
+        markdown, style: style, appearance: appearance, imageProvider: imageProvider,
+        imageLoads: $imageLoads)
       return Self.size(of: tv.textContainer, proposal: proposal)
     }
   #endif

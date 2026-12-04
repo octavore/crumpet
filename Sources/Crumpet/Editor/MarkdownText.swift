@@ -17,8 +17,9 @@ import SwiftUI
 /// background and adds no padding.
 ///
 /// Syntax characters are removed from the displayed text, and links are
-/// tappable. See ``MarkdownRenderer`` for the details. Tables and images are
-/// not rendered and show as Markdown source.
+/// tappable. See ``MarkdownRenderer`` for the details. Images that are alone on
+/// their line display their picture once it loads, and show as Markdown source
+/// until then. Tables are not rendered and show as Markdown source.
 ///
 /// Re-rendering as text grows, as in a streamed reply, parses the whole string
 /// each time.
@@ -32,6 +33,8 @@ public struct MarkdownText: View {
   private var syntaxColors: EditorColorScheme = .standard
   private var darkSyntaxColors: EditorColorScheme?
   private var editorAppearance: EditorAppearance = .system
+  private var imageProvider: (@Sendable (String) async -> Data?)?
+  @State private var imageLoads = 0
   @Environment(\.colorScheme) private var systemAppearance
 
   /// Creates a view that displays `markdown`.
@@ -46,7 +49,21 @@ public struct MarkdownText: View {
     ReadOnlyTextView(
       markdown: markdown,
       style: EditorStyle(settings: settings, colorScheme: colors, customFontName: customFontName),
-      appearance: editorAppearance)
+      appearance: editorAppearance, imageProvider: imageProvider, imageLoads: $imageLoads)
+  }
+
+  /// Sets how the view loads the picture for an image's destination. The
+  /// provider receives the destination as written and returns the image bytes.
+  /// Return nil to show the Markdown source.
+  ///
+  /// Without this modifier, `http`, `https`, and `file` URLs are loaded. Only
+  /// images that are alone on their line display a picture.
+  public func imageProvider(
+    _ provider: @escaping @Sendable (String) async -> Data?
+  ) -> MarkdownText {
+    var copy = self
+    copy.imageProvider = provider
+    return copy
   }
 
   /// Applies the typography options of an ``EditorSettings``: typeface, base

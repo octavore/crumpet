@@ -28,12 +28,16 @@ import SwiftUI
 /// Unordered list bullets show as the glyph of ``EditorSettings/listBullet``.
 /// Links carry the `link` attribute, so a text view makes them tappable.
 ///
-/// Tables and images are not rendered. Both show as their Markdown source,
-/// and emphasis inside a table cell loses its delimiters.
+/// Tables are not rendered. They show as Markdown source, and emphasis inside
+/// a table cell loses its delimiters. Images show as their Markdown source in
+/// this renderer. ``MarkdownText`` loads the pictures of images that are alone
+/// on their line.
 @MainActor
 public final class MarkdownRenderer {
   private let highlighter: MarkdownHighlighter
   private let appearance: EditorAppearance
+  /// Pictures for block images. Without a store, images show as source text.
+  private let images: ImageStore?
 
   /// Creates a renderer.
   ///
@@ -59,12 +63,13 @@ public final class MarkdownRenderer {
       appearance: appearance)
   }
 
-  init(style: EditorStyle, appearance: EditorAppearance) {
+  init(style: EditorStyle, appearance: EditorAppearance, images: ImageStore? = nil) {
     var style = style
     // Tables are out of scope, so they stay plain text.
     style.tablesEnabled = false
     self.highlighter = MarkdownHighlighter(style: style)
     self.appearance = appearance
+    self.images = images
   }
 
   /// The styled string for `markdown`, with syntax characters removed.
@@ -72,6 +77,7 @@ public final class MarkdownRenderer {
     let storage = NSTextStorage(string: markdown)
     highlighter.highlight(storage)
     let result = NSMutableAttributedString(attributedString: storage)
+    attachImages(in: result)
     tagLinks(in: result)
     substituteBullets(in: result)
     removeMarkers(from: result)
@@ -83,6 +89,45 @@ public final class MarkdownRenderer {
   }
 
   // MARK: Read-only output
+
+  /// Replaces each block image whose picture has loaded with an attachment.
+  /// Other images keep their source text.
+  private func attachImages(in string: NSMutableAttributedString) {
+    guard let images else { return }
+    var blocks: [(range: NSRange, source: String)] = []
+    string.enumerateAttribute(.imageBlock, in: fullRange(of: string)) { value, range, _ in
+      guard let source = value as? String else { return }
+      var chip = NSRange()
+      guard
+        string.attribute(
+          .imageChip, at: range.location, longestEffectiveRange: &chip,
+          in: fullRange(of: string)) != nil
+      else { return }
+      blocks.append((chip, source))
+    }
+    for (range, source) in blocks.reversed() {
+      guard let picture = images.image(for: source) else { continue }
+      var attributes = string.attributes(at: range.location, effectiveRange: nil)
+      for key in [
+        NSAttributedString.Key.markdownMarker, .imageChip, .imageChipIcon, .imageBlock,
+        .imageCaption, .linkDestination, .linkSyntax,
+      ] {
+        attributes.removeValue(forKey: key)
+      }
+      // The line is as tall as the picture. A line height multiple would add
+      // space above it.
+      let paragraph = NSMutableParagraphStyle()
+      if let existing = attributes[.paragraphStyle] as? NSParagraphStyle {
+        paragraph.setParagraphStyle(existing)
+      }
+      paragraph.lineHeightMultiple = 1
+      attributes[.paragraphStyle] = paragraph
+      let attachment = NSMutableAttributedString(
+        attachment: ImageAttachment(picture: picture))
+      attachment.addAttributes(attributes, range: NSRange(location: 0, length: attachment.length))
+      string.replaceCharacters(in: range, with: attachment)
+    }
+  }
 
   /// Turns each link's destination into the `link` attribute.
   private func tagLinks(in string: NSMutableAttributedString) {
