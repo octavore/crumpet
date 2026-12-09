@@ -115,11 +115,7 @@ final class MarkdownHighlighter: NSObject {
 
     // Asked of the tree before `edit` shifts its offsets. `start` is valid in
     // both the old and new text.
-    let inCode = old.rootNode.map { enclosedByCodeBlock($0, at: start) } ?? false
-    // Only fenced code is source text for block markers. Indentation edits
-    // in an indented block can end it.
-    let inFence =
-      old.rootNode.map { enclosedByCodeBlock($0, at: start, fencedOnly: true) } ?? false
+    let code = old.rootNode.flatMap { codePosition($0, at: start) }
     // An edit to a table reparses now, so the table model ranges stay valid
     // for the next cell edit.
     let inTable = [start, start - 1].contains {
@@ -141,18 +137,22 @@ final class MarkdownHighlighter: NSObject {
         startByte: start * 2, oldEndByte: oldEnd * 2, newEndByte: newEnd * 2,
         startPoint: startPoint, oldEndPoint: oldEndPoint, newEndPoint: newEndPoint))
 
-    let edited = styleEditedParagraph(around: editedRange, inCode: inCode, in: storage)
+    let edited = styleEditedParagraph(around: editedRange, inCode: code != nil, in: storage)
     let t2 = debugTiming ? CFAbsoluteTimeGetCurrent() : 0
 
     dirtySpan = union(shift(dirtySpan, start: start, oldEnd: oldEnd, delta: delta), edited)
 
-    // An edit to a line's block marker reparses now. Inside a code block a
+    // An edit to a line's block marker reparses now. Inside a fenced block a
     // leading `#` or `-` is source text, so the edit waits for the debounce.
+    // Edits in an indented block can end it, so they reparse now. If a parse
+    // is pending, the tree can be out of date and `code` wrong, so the edit
+    // reparses now too.
+    let markersAreCode = code == .fenced && pendingParse == nil
     let touched = touchedRange ?? editedRange
     touchedRange = nil
     if inTable {
       runFreshParse(storage)
-    } else if !inFence || pendingParse != nil, reshapesBlocks(touched, in: storage) {
+    } else if !markersAreCode, reshapesBlocks(touched, in: storage) {
       runFullParse(storage, bracketing: false)
     } else {
       scheduleFullParse(for: storage)
@@ -226,25 +226,39 @@ final class MarkdownHighlighter: NSObject {
 
   /// Whether `offset` is inside a code block in the tree `root` belongs to.
   /// That tree must describe the text `offset` was measured in.
-  /// An indented block is ignored if `fencedOnly` is set, since editing a
-  /// line's indentation can turn it into something else.
-  func enclosedByCodeBlock(_ root: Node, at offset: Int, fencedOnly: Bool = false) -> Bool {
-    guard let block = ancestor(at: offset, root: root, in: Self.codeBlocks) else { return false }
+  func enclosedByCodeBlock(_ root: Node, at offset: Int) -> Bool {
+    codePosition(root, at: offset) != nil
+  }
+
+  /// Position of an offset in a code block.
+  enum CodePosition {
+    /// Inside a fenced block, before the end of its closing delimiter.
+    case fenced
+    /// At the end of the closing delimiter of a fenced block. An edit here,
+    /// such as removing the line break after it, changes the block.
+    case fenceEnd
+    /// Inside an indented block.
+    case indented
+  }
+
+  /// Position of `offset` in a code block in the tree `root` belongs to. Nil
+  /// outside code blocks. That tree must describe the text `offset` was
+  /// measured in.
+  func codePosition(_ root: Node, at offset: Int) -> CodePosition? {
+    guard let block = ancestor(at: offset, root: root, in: Self.codeBlocks) else { return nil }
+    guard block.nodeType == "fenced_code_block" else { return .indented }
     // A fenced block in a list item extends over the indentation of the next
     // line. The block ends at its closing delimiter.
-    guard block.nodeType == "fenced_code_block" else { return !fencedOnly }
     var delimiters: [Node] = []
     for index in 0..<block.childCount {
       if let child = block.child(at: index), child.nodeType == "fenced_code_block_delimiter" {
         delimiters.append(child)
       }
     }
-    guard delimiters.count > 1, let closing = delimiters.last else { return true }
-    // An edit at the end of the closing delimiter, such as removing the line
-    // break after it, changes the block, so it counts as outside for
-    // `fencedOnly`.
+    guard delimiters.count > 1, let closing = delimiters.last else { return .fenced }
     let end = nsRange(closing.byteRange).upperBound
-    return fencedOnly ? offset < end : offset <= end
+    if offset < end { return .fenced }
+    return offset == end ? .fenceEnd : nil
   }
 
   private static let codeBlocks: Set<String> = ["fenced_code_block", "indented_code_block"]
@@ -521,10 +535,6 @@ final class MarkdownHighlighter: NSObject {
       let size = (style.baseSize * style.codeRatio).rounded()
       storage.addAttribute(.font, value: style.codeFont(ofSize: size), range: range)
     }
-    // Setting the font drops the fallback fonts attribute fixing chose for
-    // characters the code font lacks. Fix them again.
-    storage.fixAttributes(
-      in: NSIntersectionRange(range, NSRange(location: 0, length: storage.length)))
     addColor(style.colorScheme.code, to: range, in: storage)
   }
 
@@ -684,10 +694,5 @@ extension MarkdownHighlighter: @preconcurrency NSTextStorageDelegate {
   ) {
     guard editedMask.contains(.editedCharacters) else { return }
     applyEdit(editedRange: editedRange, delta: delta, to: textStorage)
-    // Restyling replaces fonts, which drops the fallback fonts attribute
-    // fixing chose for characters the style font lacks. Fix them again.
-    let end = min(NSMaxRange(editedRange), textStorage.length)
-    textStorage.fixAttributes(
-      in: NSRange(location: editedRange.location, length: end - editedRange.location))
   }
 }

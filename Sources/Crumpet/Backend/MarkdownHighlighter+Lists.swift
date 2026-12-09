@@ -463,13 +463,18 @@ extension MarkdownHighlighter {
           as? NSParagraphStyle
         return style.flatMap { $0.headIndent > 0 ? $0.headIndent : nil }
       }
-      guard above.length > 0 else { continue }
-      let first = source.character(at: above.location)
-      if !isIndentation(first), !isNewline(first), !enclosedByCodeBlock(root, at: above.location) {
-        return nil
-      }
+      if endsLists(above, root: root, source: source) { return nil }
     }
     return nil
+  }
+
+  /// Whether `line` starts at column 0 with text that is not a list marker
+  /// and not code. An empty item below such a line has no parent above it.
+  private func endsLists(_ line: NSRange, root: Node, source: NSString) -> Bool {
+    guard line.length > 0, listMarker(in: line, source: source) == nil else { return false }
+    let first = source.character(at: line.location)
+    return !isIndentation(first) && !isNewline(first)
+      && !enclosedByCodeBlock(root, at: line.location)
   }
 
   /// Whether the character at `offset` is part of the marker of a list item
@@ -486,12 +491,23 @@ extension MarkdownHighlighter {
     return false
   }
 
-  /// Lines of `source` that hold an empty list item. Their indent comes from
-  /// the items above, so a reparse restyles them wherever the edit was.
-  func emptyMarkerLines(in source: NSString) -> [NSRange] {
+  /// Lines holding an empty list item that a restyle of `ranges` can
+  /// re-indent. Their indent comes from the items above. The scan runs from
+  /// the first range to the first line after the last range that ends the
+  /// lists above it.
+  func emptyMarkerLines(after ranges: [NSRange], root: Node, in source: NSString) -> [NSRange] {
+    guard let first = ranges.map(\.location).min(), let last = ranges.map(NSMaxRange).max()
+    else { return [] }
     var lines: [NSRange] = []
-    forEachLine(covering: [NSRange(location: 0, length: source.length)], in: source) { line in
-      if emptyMarker(in: line, source: source) != nil { lines.append(line) }
+    var location = min(first, source.length)
+    while location < source.length {
+      let line = source.paragraphRange(for: NSRange(location: location, length: 0))
+      if emptyMarker(in: line, source: source) != nil {
+        lines.append(line)
+      } else if line.location >= last, endsLists(line, root: root, source: source) {
+        break
+      }
+      location = NSMaxRange(line)
     }
     return lines
   }

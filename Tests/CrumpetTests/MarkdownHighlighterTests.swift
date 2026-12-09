@@ -175,11 +175,11 @@ final class MarkdownHighlighterTests: XCTestCase {
   /// Typing markup into an existing fenced block leaves it unformatted.
   func testTypingMarkupIntoFenceIsNotFormatted() {
     for prefix in ["", "- axo\n    - a\n    "] {
-      let storage = typed("\(prefix)```\n\(prefix.isEmpty ? "" : "    ")\(prefix.isEmpty ? "" : "")\n\(prefix.isEmpty ? "" : "    ")```\n")
+      let indent = prefix.isEmpty ? "" : "    "
+      let storage = typed("\(prefix)```\n\(indent)\n\(indent)```\n")
       let highlighter = MarkdownHighlighter(style: style)
       storage.delegate = highlighter
       highlighter.highlight(storage)
-      let indent = prefix.isEmpty ? "" : "    "
       var location = (storage.string as NSString).range(of: "```\n").upperBound + indent.count
       for ch in "**b** - x\n\(indent)- item\n\(indent)# h" {
         storage.replaceCharacters(in: NSRange(location: location, length: 0), with: String(ch))

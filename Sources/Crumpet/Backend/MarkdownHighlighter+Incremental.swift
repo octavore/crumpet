@@ -115,15 +115,8 @@ extension MarkdownHighlighter {
     if let dirty = dirtySpan { targets.append(dirty) }
     dirtySpan = nil
 
-    // Expanding against the old tree too resets styling from a block that
-    // has since split.
-    if let oldRoot = old.rootNode {
-      targets = blocks(covering: targets, root: oldRoot)
-    }
     let source = storage.mutableString
-    let expanded =
-      paragraphs(covering: blocks(covering: targets, root: root), in: source)
-      + emptyMarkerLines(in: source)
+    let expanded = restyleRanges(targets, oldRoot: old.rootNode, root: root, source: source)
     if bracketing { storage.beginEditing() }
     restyle(ranges: expanded, root: root, source: source, in: storage)
     if bracketing { storage.endEditing() }
@@ -147,19 +140,24 @@ extension MarkdownHighlighter {
     pendingParse = nil
     let old = tree
     guard let root = freshParse(storage) else { return }
-    var targets = dirtySpan.map { [$0] } ?? []
+    guard let dirty = dirtySpan else { return }
     dirtySpan = nil
-    guard !targets.isEmpty else { return }
-    // Expanding against the old tree too resets styling from a table that
-    // has since shrunk.
-    if let oldRoot = old?.rootNode {
-      targets = blocks(covering: targets, root: oldRoot)
-    }
     let source = storage.mutableString
-    let expanded =
-      paragraphs(covering: blocks(covering: targets, root: root), in: source)
-      + emptyMarkerLines(in: source)
+    let expanded = restyleRanges([dirty], oldRoot: old?.rootNode, root: root, source: source)
     restyle(ranges: expanded, root: root, source: source, in: storage)
+  }
+
+  /// Ranges a reparse restyles for `targets`. Each target grows to whole
+  /// blocks in the old and new trees, then to whole paragraphs. Expanding
+  /// against the old tree resets styling from a block that has since split
+  /// or shrunk. Empty list items the restyle can re-indent are added.
+  private func restyleRanges(
+    _ targets: [NSRange], oldRoot: Node?, root: Node, source: NSString
+  ) -> [NSRange] {
+    var targets = targets
+    if let oldRoot { targets = blocks(covering: targets, root: oldRoot) }
+    let expanded = paragraphs(covering: blocks(covering: targets, root: root), in: source)
+    return expanded + emptyMarkerLines(after: expanded, root: root, in: source)
   }
 
   /// Runs a scheduled reparse now. Used by tests.
