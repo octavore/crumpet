@@ -92,6 +92,132 @@ final class MarkdownHighlighterTests: XCTestCase {
     }
   }
 
+  /// Sibling items of a nested list are indented alike, also if a fenced code
+  /// block follows the list inside the outer item.
+  func testNestedSiblingsAlignAroundFence() {
+    let doc =
+      "- axo\n    - global env?\n    - fix punctuation\n    - task line\n    ```\n    code\n    ```\n    -  password"
+    let storage = typed(doc)
+    func indents(_ needle: String) -> (CGFloat, CGFloat) {
+      let p = paragraphStyle(storage, at: (doc as NSString).range(of: needle).location)
+      return (p.firstLineHeadIndent, p.headIndent)
+    }
+    let global = indents("    - global")
+    let fix = indents("    - fix")
+    let task = indents("    - task")
+    let password = indents("    -  password")
+    XCTAssertEqual(global.0, fix.0, accuracy: 0.01)
+    XCTAssertEqual(global.1, fix.1, accuracy: 0.01)
+    XCTAssertEqual(global.0, task.0, accuracy: 0.01)
+    XCTAssertEqual(global.1, task.1, accuracy: 0.01)
+    XCTAssertEqual(global.0, password.0, accuracy: 0.01)
+  }
+
+  /// Markup inside a fenced block is plain code, also inside a list item.
+  func testFencedBlockContentIsNotFormatted() {
+    let docs = [
+      "- axo\n    - a\n    ```\n    **bold** `x` _i_\n    - item\n    1. one\n    # h\n    ```\n    - b\n",
+      "```\n**bold** `x` _i_\n- item\n1. one\n# h\n```\n",
+      "- axo\n    - a\n      ```\n      **bold** `x` _i_\n      - item\n      1. one\n      # h\n      ```\n    - b\n",
+      "- axo\n  ```\n  **bold** `x` _i_\n  - item\n  1. one\n  # h\n  ```\n- b\n",
+      "- axo\n    - a\n    ```sh\n    **bold** `x` _i_\n    - item\n    1. one\n    # h\n    ```\n    - b\n",
+    ]
+    for doc in docs {
+      let pasted = NSTextStorage(string: "intro\n")
+      let pasteHighlighter = MarkdownHighlighter(style: style)
+      pasted.delegate = pasteHighlighter
+      pasted.replaceCharacters(in: NSRange(location: pasted.length, length: 0), with: doc)
+      pasteHighlighter.flushPendingParse(pasted)
+      for (name, storage) in [("styled", styled(doc)), ("typed", typed(doc)), ("pasted", pasted)] {
+        let offset = name == "pasted" ? 6 : 0
+        let source = doc as NSString
+        let start = source.range(of: "**bold**").location
+        let end = source.range(of: "```", options: .backwards).location
+        for i in start..<end where source.character(at: i) != 10 && source.character(at: i) != 32 {
+          let attrs = storage.attributes(at: i + offset, effectiveRange: nil)
+          let traits = (attrs[.font] as? NSFont)?.fontDescriptor.symbolicTraits ?? []
+          let char = source.substring(with: NSRange(location: i, length: 1))
+          let label = "\(name) at \(i) '\(char)'"
+          XCTAssertTrue(traits.contains(.monoSpace), "font \(label)")
+          XCTAssertFalse(traits.contains(.bold), "bold \(label)")
+          XCTAssertNil(attrs[.markdownMarker], "marker \(label)")
+          XCTAssertNil(attrs[.listBulletMarker], "bullet \(label)")
+        }
+      }
+    }
+  }
+
+  /// Empty list markers inside a fenced block are plain code.
+  func testEmptyMarkersInFenceAreNotTagged() {
+    let docs = [
+      "```\n-\n- \n1.\n2. \n```\n",
+      "- axo\n    - a\n    ```\n    -\n    - \n    1.\n    2. \n    ```\n    - b\n",
+      "- axo\n    - a\n      ```\n      -\n      - \n      1.\n      2. \n      ```\n",
+    ]
+    for doc in docs {
+      for (name, storage) in [("styled", styled(doc)), ("typed", typed(doc))] {
+        let source = doc as NSString
+        let start = source.range(of: "```\n").upperBound
+        let end = source.range(of: "```", options: .backwards).location
+        for i in start..<end where source.character(at: i) != 10 && source.character(at: i) != 32 {
+          let attrs = storage.attributes(at: i, effectiveRange: nil)
+          let traits = (attrs[.font] as? NSFont)?.fontDescriptor.symbolicTraits ?? []
+          let label = "\(name) at \(i) in \(doc.debugDescription)"
+          XCTAssertTrue(traits.contains(.monoSpace), "font \(label)")
+          XCTAssertNil(attrs[.markdownMarker], "marker \(label)")
+          XCTAssertNil(attrs[.listBulletMarker], "bullet \(label)")
+          XCTAssertNil(attrs[.kern], "kern \(label)")
+        }
+      }
+    }
+  }
+
+  /// Typing markup into an existing fenced block leaves it unformatted.
+  func testTypingMarkupIntoFenceIsNotFormatted() {
+    for prefix in ["", "- axo\n    - a\n    "] {
+      let storage = typed("\(prefix)```\n\(prefix.isEmpty ? "" : "    ")\(prefix.isEmpty ? "" : "")\n\(prefix.isEmpty ? "" : "    ")```\n")
+      let highlighter = MarkdownHighlighter(style: style)
+      storage.delegate = highlighter
+      highlighter.highlight(storage)
+      let indent = prefix.isEmpty ? "" : "    "
+      var location = (storage.string as NSString).range(of: "```\n").upperBound + indent.count
+      for ch in "**b** - x\n\(indent)- item\n\(indent)# h" {
+        storage.replaceCharacters(in: NSRange(location: location, length: 0), with: String(ch))
+        location += 1
+      }
+      highlighter.flushPendingParse(storage)
+      let source = storage.string as NSString
+      let start = source.range(of: "**b**").location
+      let end = source.range(of: "# h").upperBound
+      for i in start..<end where source.character(at: i) != 10 && source.character(at: i) != 32 {
+        let attrs = storage.attributes(at: i, effectiveRange: nil)
+        let traits = (attrs[.font] as? NSFont)?.fontDescriptor.symbolicTraits ?? []
+        let label = "prefix '\(prefix)' at \(i) '\(source.substring(with: NSRange(location: i, length: 1)))'"
+        XCTAssertTrue(traits.contains(.monoSpace), "font \(label)")
+        XCTAssertFalse(traits.contains(.bold), "bold \(label)")
+        XCTAssertNil(attrs[.markdownMarker], "marker \(label)")
+        XCTAssertNil(attrs[.listBulletMarker], "bullet \(label)")
+      }
+    }
+  }
+
+  /// A fenced block inside a list item draws its fence and code lines at the
+  /// same indent, and the code font does not reach the next item's marker line.
+  func testFencedBlockInItemAlignsAndDoesNotLeakFont() {
+    let doc = "- axo\n    - a\n    ```\n    code\n    ```\n    - b\n"
+    for storage in [styled(doc), typed(doc)] {
+      let source = doc as NSString
+      func at(_ needle: String) -> Int { source.range(of: needle).location }
+      let fence = paragraphStyle(storage, at: at("    ```"))
+      let code = paragraphStyle(storage, at: at("    code"))
+      XCTAssertEqual(code.firstLineHeadIndent, fence.firstLineHeadIndent, accuracy: 0.01)
+      let b = at("    - b")
+      XCTAssertEqual(
+        font(storage, at: b).pointSize, style.bodyFont.pointSize, "leading indent of next item")
+      XCTAssertEqual(font(storage, at: b).fontName, style.bodyFont.fontName)
+    }
+  }
+
   /// Editing a later item keeps the continuation lines of an earlier item
   /// aligned. The item indent is applied to the whole enclosing item, which
   /// reaches past the restyled range.

@@ -22,6 +22,9 @@ extension MarkdownHighlighter {
     let source = storage.mutableString
     guard let para = paragraphs(covering: [editedRange], in: source).first, para.length > 0
     else { return editedRange }
+    // Resetting fonts drops the fallback fonts attribute fixing chose for
+    // characters the style font lacks. Fix them again.
+    defer { storage.fixAttributes(in: para) }
 
     // Clears stale inline styling and restyles newly typed characters, which
     // arrive with the text view's typing attributes.
@@ -118,7 +121,9 @@ extension MarkdownHighlighter {
       targets = blocks(covering: targets, root: oldRoot)
     }
     let source = storage.mutableString
-    let expanded = paragraphs(covering: blocks(covering: targets, root: root), in: source)
+    let expanded =
+      paragraphs(covering: blocks(covering: targets, root: root), in: source)
+      + emptyMarkerLines(in: source)
     if bracketing { storage.beginEditing() }
     restyle(ranges: expanded, root: root, source: source, in: storage)
     if bracketing { storage.endEditing() }
@@ -151,7 +156,9 @@ extension MarkdownHighlighter {
       targets = blocks(covering: targets, root: oldRoot)
     }
     let source = storage.mutableString
-    let expanded = paragraphs(covering: blocks(covering: targets, root: root), in: source)
+    let expanded =
+      paragraphs(covering: blocks(covering: targets, root: root), in: source)
+      + emptyMarkerLines(in: source)
     restyle(ranges: expanded, root: root, source: source, in: storage)
   }
 

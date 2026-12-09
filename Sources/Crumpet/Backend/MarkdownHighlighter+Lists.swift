@@ -32,25 +32,49 @@ extension MarkdownHighlighter {
     // indentation, which tree-sitter assigns to the parent. An empty item has
     // no child after the marker, so its prefix ends at the marker end.
     var contentStart = range.location
+    var markerEnd = range.location
+    var hasContent = false
     for index in 0..<node.childCount {
       guard let child = node.child(at: index) else { continue }
       let childRange = nsRange(child.byteRange, base: base)
       if (child.nodeType ?? "").hasPrefix("list_marker") {
         contentStart = NSMaxRange(childRange)
+        markerEnd = contentStart
         continue
       }
       contentStart = childRange.location
+      hasContent = true
       break
     }
-    let lineStart = source.lineRange(for: NSRange(location: range.location, length: 0)).location
+    let markerLine = source.lineRange(for: NSRange(location: range.location, length: 0))
+    let lineStart = markerLine.location
+    // Content that starts on a later line leaves the marker line empty. Its
+    // text indent is that of an empty item.
+    if hasContent, contentStart >= NSMaxRange(markerLine) {
+      contentStart = markerEnd
+      hasContent = false
+    }
+    // The space after the marker of an empty item counts as indentation, as
+    // it does once the item has text.
+    if !hasContent, contentStart < source.length, isIndentation(source.character(at: contentStart))
+    {
+      contentStart += 1
+    }
     guard
       let (indent, padding) = itemIndent(
         lineStart: lineStart, contentStart: contentStart,
         marker: renderedMarker(node, in: source, base: base), source: source,
         widestMarker: widestMarker, parentTextIndent: parentTextIndent)
     else { return nil }
+    // Indented lines under an empty item are not part of its node.
+    let itemRange =
+      hasContent
+      ? range
+      : NSUnionRange(
+        range,
+        continuation(after: markerLine, indentedTo: contentStart + 1 - lineStart, in: source))
     applyItemIndent(
-      indent, padding: padding, contentColumn: contentStart - lineStart, itemRange: range,
+      indent, padding: padding, contentColumn: contentStart - lineStart, itemRange: itemRange,
       markerLine: range.location, in: storage, source: source)
     return indent
   }
@@ -149,15 +173,22 @@ extension MarkdownHighlighter {
       guard
         let column = storage.attribute(.listContinuation, at: line.location, effectiveRange: nil)
           as? Int,
-        let style = storage.attribute(.paragraphStyle, at: line.location, effectiveRange: nil)
+        let itemStyle = storage.attribute(.paragraphStyle, at: line.location, effectiveRange: nil)
           as? NSParagraphStyle
       else { return }
+      // Indentation is drawn in the body font, so code lines line up with
+      // fence lines.
+      let leading = indentation(of: line, upTo: line.length, in: source)
+      if leading > 0 {
+        storage.addAttribute(
+          .font, value: style.bodyFont, range: NSRange(location: line.location, length: leading))
+      }
       let count = indentation(of: line, upTo: column, in: source)
       let width = storage.attributedSubstring(from: NSRange(location: line.location, length: count))
         .size().width
       let aligned = NSMutableParagraphStyle()
-      aligned.setParagraphStyle(style)
-      aligned.firstLineHeadIndent = max(0, style.headIndent - width)
+      aligned.setParagraphStyle(itemStyle)
+      aligned.firstLineHeadIndent = max(0, itemStyle.headIndent - width)
       storage.addAttribute(.paragraphStyle, value: aligned, range: line)
     }
   }
@@ -380,10 +411,35 @@ extension MarkdownHighlighter {
           lineStart: line.location, contentStart: contentStart, marker: rendered,
           source: source, widestMarker: widest, parentTextIndent: parentTextIndent)
       else { return }
+      let contentColumn = contentStart - line.location
       applyItemIndent(
-        indent, padding: padding, contentColumn: contentStart - line.location, itemRange: line,
+        indent, padding: padding, contentColumn: contentColumn,
+        itemRange: NSUnionRange(
+          line, continuation(after: line, indentedTo: contentColumn, in: source)),
         markerLine: line.location, in: storage, source: source)
     }
+  }
+
+  /// The lines after `line` that are indented to `column` or further, up to
+  /// the first line that is not. Blank lines between them are included. Empty
+  /// if no line follows.
+  private func continuation(after line: NSRange, indentedTo column: Int, in source: NSString)
+    -> NSRange
+  {
+    var end = NSMaxRange(line)
+    var location = end
+    while location < source.length {
+      let next = source.paragraphRange(for: NSRange(location: location, length: 0))
+      var index = next.location
+      while index < NSMaxRange(next), isIndentation(source.character(at: index)) { index += 1 }
+      let blank = index >= NSMaxRange(next) || isNewline(source.character(at: index))
+      if !blank {
+        guard index - next.location >= column else { break }
+        end = NSMaxRange(next)
+      }
+      location = NSMaxRange(next)
+    }
+    return NSRange(location: end, length: 0)
   }
 
   /// Text indent of the list item that encloses an item whose marker is at
@@ -428,6 +484,16 @@ extension MarkdownHighlighter {
       node = current.parent
     }
     return false
+  }
+
+  /// Lines of `source` that hold an empty list item. Their indent comes from
+  /// the items above, so a reparse restyles them wherever the edit was.
+  func emptyMarkerLines(in source: NSString) -> [NSRange] {
+    var lines: [NSRange] = []
+    forEachLine(covering: [NSRange(location: 0, length: source.length)], in: source) { line in
+      if emptyMarker(in: line, source: source) != nil { lines.append(line) }
+    }
+    return lines
   }
 
   /// The marker range of `line` if it is optional indentation, a bullet

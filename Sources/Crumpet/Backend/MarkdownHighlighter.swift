@@ -116,6 +116,10 @@ final class MarkdownHighlighter: NSObject {
     // Asked of the tree before `edit` shifts its offsets. `start` is valid in
     // both the old and new text.
     let inCode = old.rootNode.map { enclosedByCodeBlock($0, at: start) } ?? false
+    // Only fenced code is source text for block markers. Indentation edits
+    // in an indented block can end it.
+    let inFence =
+      old.rootNode.map { enclosedByCodeBlock($0, at: start, fencedOnly: true) } ?? false
     // An edit to a table reparses now, so the table model ranges stay valid
     // for the next cell edit.
     let inTable = [start, start - 1].contains {
@@ -148,7 +152,7 @@ final class MarkdownHighlighter: NSObject {
     touchedRange = nil
     if inTable {
       runFreshParse(storage)
-    } else if !inCode, reshapesBlocks(touched, in: storage) {
+    } else if !inFence || pendingParse != nil, reshapesBlocks(touched, in: storage) {
       runFullParse(storage, bracketing: false)
     } else {
       scheduleFullParse(for: storage)
@@ -170,6 +174,15 @@ final class MarkdownHighlighter: NSObject {
     let source = storage.mutableString
     let location = min(touched.location, source.length)
     let line = source.paragraphRange(for: NSRange(location: location, length: 0))
+
+    // Inserted line breaks open new lines whose block type is not known yet.
+    let inserted = NSRange(
+      location: location, length: min(touched.length, source.length - location))
+    if inserted.length > 0,
+      source.rangeOfCharacter(from: .newlines, range: inserted).location != NSNotFound
+    {
+      return true
+    }
 
     var index = line.location
     let limit = min(line.location + min(line.length, markerScanLimit), source.length)
@@ -213,8 +226,25 @@ final class MarkdownHighlighter: NSObject {
 
   /// Whether `offset` is inside a code block in the tree `root` belongs to.
   /// That tree must describe the text `offset` was measured in.
-  func enclosedByCodeBlock(_ root: Node, at offset: Int) -> Bool {
-    ancestor(at: offset, root: root, in: Self.codeBlocks) != nil
+  /// An indented block is ignored if `fencedOnly` is set, since editing a
+  /// line's indentation can turn it into something else.
+  func enclosedByCodeBlock(_ root: Node, at offset: Int, fencedOnly: Bool = false) -> Bool {
+    guard let block = ancestor(at: offset, root: root, in: Self.codeBlocks) else { return false }
+    // A fenced block in a list item extends over the indentation of the next
+    // line. The block ends at its closing delimiter.
+    guard block.nodeType == "fenced_code_block" else { return !fencedOnly }
+    var delimiters: [Node] = []
+    for index in 0..<block.childCount {
+      if let child = block.child(at: index), child.nodeType == "fenced_code_block_delimiter" {
+        delimiters.append(child)
+      }
+    }
+    guard delimiters.count > 1, let closing = delimiters.last else { return true }
+    // An edit at the end of the closing delimiter, such as removing the line
+    // break after it, changes the block, so it counts as outside for
+    // `fencedOnly`.
+    let end = nsRange(closing.byteRange).upperBound
+    return fencedOnly ? offset < end : offset <= end
   }
 
   private static let codeBlocks: Set<String> = ["fenced_code_block", "indented_code_block"]
@@ -273,6 +303,12 @@ final class MarkdownHighlighter: NSObject {
     stampBlockBase(ranges: ranges, source: source, in: storage)
     styleBlock(root, in: storage, source: source, targets: ranges, phase: .inline)
     tagEmptyMarkers(in: ranges, root: root, source: source, storage: storage)
+    // Resetting fonts drops the fallback fonts attribute fixing chose for
+    // characters the style font lacks. Fix them again.
+    for range in ranges where range.length > 0 {
+      storage.fixAttributes(
+        in: NSIntersectionRange(range, NSRange(location: 0, length: storage.length)))
+    }
   }
 
   /// Records each paragraph's block attributes as `.blockBase`, so the
@@ -323,7 +359,7 @@ final class MarkdownHighlighter: NSObject {
         tagHeadingMarker(node, range: range, in: storage, source: source, base: base)
       }
     case "fenced_code_block", "indented_code_block":
-      if phase == .block { applyCode(to: range, in: storage) }
+      if phase == .block { applyCode(to: trimmedToLineEnd(range, in: source), in: storage) }
       if phase == .inline, node.nodeType == "fenced_code_block" {
         tagFenceLines(node, in: storage, source: source, base: base)
         highlightFence(node, in: storage, source: source, base: base)
@@ -369,13 +405,28 @@ final class MarkdownHighlighter: NSObject {
       break
     }
 
+    // An item indent covers the whole item, so nested items are restyled with
+    // it. Otherwise the outer indent replaces the indent of nested items
+    // outside `targets`.
+    let childTargets =
+      node.nodeType == "list_item" && phase == .block ? targets + [range] : targets
     for index in 0..<node.childCount {
       if let child = node.child(at: index) {
         styleBlock(
-          child, in: storage, source: source, targets: targets, base: base, phase: phase,
+          child, in: storage, source: source, targets: childTargets, base: base, phase: phase,
           widestMarker: childWidestMarker, itemTextIndent: childTextIndent)
       }
     }
+  }
+
+  /// `range` without trailing indentation that belongs to the next line. A
+  /// fenced block inside a list item ends with the indentation of the line
+  /// after it.
+  private func trimmedToLineEnd(_ range: NSRange, in source: NSString) -> NSRange {
+    var end = min(NSMaxRange(range), source.length)
+    while end > range.location, isIndentation(source.character(at: end - 1)) { end -= 1 }
+    guard end > range.location, isNewline(source.character(at: end - 1)) else { return range }
+    return NSRange(location: range.location, length: end - range.location)
   }
 
   private func intersects(_ range: NSRange, _ targets: [NSRange]) -> Bool {
@@ -470,6 +521,10 @@ final class MarkdownHighlighter: NSObject {
       let size = (style.baseSize * style.codeRatio).rounded()
       storage.addAttribute(.font, value: style.codeFont(ofSize: size), range: range)
     }
+    // Setting the font drops the fallback fonts attribute fixing chose for
+    // characters the code font lacks. Fix them again.
+    storage.fixAttributes(
+      in: NSIntersectionRange(range, NSRange(location: 0, length: storage.length)))
     addColor(style.colorScheme.code, to: range, in: storage)
   }
 
@@ -569,9 +624,11 @@ final class MarkdownHighlighter: NSObject {
       if let end = enclosingBlock(at: last, root: root) {
         expanded = NSUnionRange(expanded, end)
       }
-      // Ordered item text aligns to the widest marker, so an edit restyles its list.
+      // Item indents depend on the items around them. An edit that changes
+      // the nesting restyles the whole list, including the code blocks and
+      // items below it.
       for offset in [range.location, last] {
-        if let list = ancestor(at: offset, root: root, in: ["list"]), isOrderedList(list) {
+        if let list = outermostList(at: offset, root: root) {
           expanded = NSUnionRange(expanded, nsRange(list.byteRange))
         }
       }
@@ -579,16 +636,16 @@ final class MarkdownHighlighter: NSObject {
     }
   }
 
-  /// Whether the first item of `list` has an ordered marker.
-  private func isOrderedList(_ list: Node) -> Bool {
-    guard let item = list.child(at: 0) else { return false }
-    for index in 0..<item.childCount {
-      guard let type = item.child(at: index)?.nodeType, type.hasPrefix("list_marker") else {
-        continue
-      }
-      return type.hasPrefix("list_marker_dot") || type.hasPrefix("list_marker_parenthesis")
+  /// The outermost list that contains `offset`.
+  private func outermostList(at offset: Int, root: Node) -> Node? {
+    let byte = UInt32(max(0, min(offset, length)) * 2)
+    var node = root.descendant(in: byte..<byte)
+    var found: Node?
+    while let current = node {
+      if current.nodeType == "list" { found = current }
+      node = current.parent
     }
-    return false
+    return found
   }
 
   private func enclosingBlock(at offset: Int, root: Node) -> NSRange? {
@@ -627,5 +684,10 @@ extension MarkdownHighlighter: @preconcurrency NSTextStorageDelegate {
   ) {
     guard editedMask.contains(.editedCharacters) else { return }
     applyEdit(editedRange: editedRange, delta: delta, to: textStorage)
+    // Restyling replaces fonts, which drops the fallback fonts attribute
+    // fixing chose for characters the style font lacks. Fix them again.
+    let end = min(NSMaxRange(editedRange), textStorage.length)
+    textStorage.fixAttributes(
+      in: NSRange(location: editedRange.location, length: end - editedRange.location))
   }
 }

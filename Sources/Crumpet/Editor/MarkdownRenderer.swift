@@ -177,7 +177,7 @@ public final class MarkdownRenderer {
     string.enumerateAttribute(.listBulletMarker, in: fullRange(of: string)) { value, range, _ in
       if value != nil { bullets.append(range) }
     }
-    for range in bullets {
+    for range in bullets.reversed() {
       string.replaceCharacters(in: range, with: glyph)
       let glyphRange = NSRange(location: range.location, length: (glyph as NSString).length)
       string.addAttribute(.font, value: style.bodyFont, range: glyphRange)

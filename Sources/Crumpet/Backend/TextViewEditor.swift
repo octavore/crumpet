@@ -861,13 +861,21 @@ struct TextViewEditor: PlatformViewRepresentable {
       var lines: [Line] = []
       var result = ""
       var handled = false
-      var pos = block.location
+      // A fenced block is shifted as a unit, so the rewrite starts at its
+      // opening line.
+      let fences = fenceBlocks(in: str)
+      let selectedFence = fences.first { NSLocationInRange(block.location, $0) }
+      let start = selectedFence?.location ?? block.location
+      var pos = start
       // End of the rewritten text. Grows past the selection to take in the
       // lines nested under the last shifted item.
-      var end = NSMaxRange(block)
+      var end = max(NSMaxRange(block), selectedFence.map(NSMaxRange) ?? 0)
+      // Columns the fenced block being rewritten moves, and where it ends.
+      var fenceShift = 0
+      var fenceOpenColumn = 0
       // List items that enclose the current line, outermost first. The last
       // is the list item above the line.
-      var levels = enclosingLevels(above: block.location, in: str, tab: pad.count)
+      var levels = enclosingLevels(above: start, in: str, tab: pad.count)
       // Original indent and content columns of the last shifted list item, and
       // the columns it moved. Lines nested under that item move with it.
       var carry: (indent: Int, content: Int, shift: Int)?
@@ -884,6 +892,7 @@ struct TextViewEditor: PlatformViewRepresentable {
         // A line is nested under the shifted item if it reaches the item
         // content column. Lazy continuation lines are not supported.
         let nested = carry.map { !blank && column >= $0.content } ?? false
+        let fence = fences.first { NSLocationInRange(range.location, $0) }
         if pos >= end {
           // A blank line past the selection is taken in only if a nested line follows it.
           if blank, let carry,
@@ -893,8 +902,41 @@ struct TextViewEditor: PlatformViewRepresentable {
             end = NSMaxRange(range)
           } else {
             guard nested else { break }
-            end = NSMaxRange(range)
+            end = max(NSMaxRange(range), fence.map(NSMaxRange) ?? 0)
           }
+        }
+        if let fence {
+          // Every line of a fenced block moves by the same columns. Its lines
+          // are code, never list items.
+          if range.location == fence.location {
+            fenceOpenColumn = column
+            fenceShift = 0
+            if let carry, nested {
+              fenceShift = carry.shift
+            } else if fence == selectedFence, outdent {
+              // The fence moves like a paragraph line of its item.
+              handled = true
+              if let owner = levels.lastIndex(where: { $0.content <= column }) {
+                let target =
+                  column > levels[owner].content
+                  ? levels[owner].content : owner > 0 ? levels[owner - 1].content : 0
+                fenceShift = target - column
+              }
+            }
+          }
+          let out = fenceShift == 0 ? text : shifted(text, by: fenceShift, tab: pad.count)
+          lines.append(
+            Line(
+              start: range.location, end: NSMaxRange(range),
+              delta: (out as NSString).length - (text as NSString).length))
+          result += out
+          pos = NSMaxRange(range)
+          if pos >= NSMaxRange(fence) {
+            let outColumn = max(0, fenceOpenColumn + fenceShift)
+            levels.removeAll { $0.content > outColumn }
+            if fenceShift == 0 { carry = nil }
+          }
+          continue
         }
         var out = text
         if blank {
@@ -904,7 +946,13 @@ struct TextViewEditor: PlatformViewRepresentable {
         } else if parseListPrefix(content as NSString) != nil {
           handled = true
           if outdent {
-            out = shifted(text, by: -pad.count, tab: pad.count)
+            // The item moves to the indent of its parent, which makes it
+            // the parent's sibling. Without a parent it moves one step left.
+            let parent = columns(of: content, tab: pad.count).flatMap { current in
+              levels.last { $0.indent < current.indent }
+            }
+            let step = parent.map { column - $0.indent } ?? pad.count
+            out = shifted(text, by: -step, tab: pad.count)
           } else if let previous = levels.last,
             let current = columns(of: content, tab: pad.count), current.indent <= previous.indent
           {
@@ -959,7 +1007,7 @@ struct TextViewEditor: PlatformViewRepresentable {
         pos = NSMaxRange(range)
       } while pos < str.length
       guard handled else { return false }
-      let rewritten = NSRange(location: block.location, length: end - block.location)
+      let rewritten = NSRange(location: start, length: end - start)
 
       // Moves an original offset to where it lands in the rewritten block,
       // never before the start of its own line.
@@ -978,6 +1026,29 @@ struct TextViewEditor: PlatformViewRepresentable {
       replaceText(
         result, in: rewritten, thenSelect: NSRange(location: newStart, length: newEnd - newStart))
       return true
+    }
+
+    /// Ranges of the fenced code blocks in `str`, from the opening line to the
+    /// end of the closing line. An unclosed fence runs to the end of the text.
+    private func fenceBlocks(in str: NSString) -> [NSRange] {
+      var blocks: [NSRange] = []
+      var open: Int?
+      var pos = 0
+      while pos < str.length {
+        let line = str.paragraphRange(for: NSRange(location: pos, length: 0))
+        let text = str.substring(with: line).drop { $0 == " " }
+        if text.hasPrefix("```") || text.hasPrefix("~~~") {
+          if let start = open {
+            blocks.append(NSRange(location: start, length: NSMaxRange(line) - start))
+            open = nil
+          } else {
+            open = line.location
+          }
+        }
+        pos = NSMaxRange(line)
+      }
+      if let start = open { blocks.append(NSRange(location: start, length: str.length - start)) }
+      return blocks
     }
 
     /// Leading indentation of `line` in columns, counting a tab as `tab` columns.
@@ -1054,8 +1125,13 @@ struct TextViewEditor: PlatformViewRepresentable {
       // Largest content column of an item that can still enclose the line.
       var limit = Int.max
       var pos = location
+      let fences = fenceBlocks(in: str)
       while pos > 0 {
-        let line = str.paragraphRange(for: NSRange(location: pos - 1, length: 0))
+        var line = str.paragraphRange(for: NSRange(location: pos - 1, length: 0))
+        // A fenced block counts as one paragraph line at its opening line.
+        if let fence = fences.first(where: { NSLocationInRange(line.location, $0) }) {
+          line = str.paragraphRange(for: NSRange(location: fence.location, length: 0))
+        }
         pos = line.location
         let text = str.substring(with: line).trimmingCharacters(in: .newlines)
         if isBlank(text) { continue }

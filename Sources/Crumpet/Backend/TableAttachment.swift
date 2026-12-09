@@ -71,7 +71,8 @@ enum TableImageRenderer {
     model: TableModel, geometry: TableGeometry, style: EditorStyle, size: CGSize, dark: Bool?
   ) -> PlatformImage {
     #if canImport(UIKit)
-      let traits = dark.map { UITraitCollection(userInterfaceStyle: $0 ? .dark : .light) }
+      let traits =
+        dark.map { UITraitCollection(userInterfaceStyle: $0 ? .dark : .light) }
         ?? UITraitCollection.current
       return UIGraphicsImageRenderer(size: size).image { context in
         traits.performAsCurrent {
