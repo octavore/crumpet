@@ -52,7 +52,7 @@ public enum EditorFont: String, CaseIterable, Identifiable, Codable, Sendable {
   func font(
     ofSize size: CGFloat, weight: PlatformFont.Weight, customFontName: String? = nil
   ) -> PlatformFont {
-    if let custom = customFontName.flatMap({ PlatformFont(name: $0, size: size) }) {
+    if let custom = customFontName.flatMap({ PlatformFont.custom(named: $0, size: size) }) {
       return custom
     }
     return .designed(ofSize: size, weight: weight, design: design)
@@ -341,7 +341,7 @@ struct EditorStyle: Equatable {
 
   /// The custom font at `size`, or nil when none is set or it can't be found.
   func customFont(ofSize size: CGFloat) -> PlatformFont? {
-    customFontName.flatMap { PlatformFont(name: $0, size: size) }
+    customFontName.flatMap { PlatformFont.custom(named: $0, size: size) }
   }
 
   /// The font for code spans, code blocks, and tables: the system monospaced

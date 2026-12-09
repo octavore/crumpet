@@ -69,6 +69,24 @@ import SwiftUI
   var currentGraphicsContext: CGContext? { NSGraphicsContext.current?.cgContext }
 #endif
 
+extension PlatformFont {
+  /// Registered font with the system font as its cascade fallback. Characters
+  /// the font lacks render from the system font without relying on attribute
+  /// fixing. Returns nil if the font is not found.
+  static func custom(named name: String, size: CGFloat) -> PlatformFont? {
+    guard PlatformFont(name: name, size: size) != nil else { return nil }
+    let system = CTFontCreateUIFontForLanguage(.system, size, nil)
+    let fallbacks = system.map { [CTFontCopyFontDescriptor($0)] } ?? []
+    let descriptor = CTFontDescriptorCreateWithAttributes(
+      [
+        kCTFontNameAttribute: name,
+        kCTFontSizeAttribute: size,
+        kCTFontCascadeListAttribute: fallbacks,
+      ] as CFDictionary)
+    return unsafeBitCast(CTFontCreateWithFontDescriptor(descriptor, size, nil), to: PlatformFont.self)
+  }
+}
+
 extension PlatformTextView {
   // UITextView.textStorage is non-optional; NSTextView.textStorage is optional.
   // Declaring the return as Optional? lets shared code bind both uniformly.
