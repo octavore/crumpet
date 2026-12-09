@@ -454,7 +454,7 @@ extension MarkdownHighlighter {
     while location > 0 {
       let above = source.paragraphRange(for: NSRange(location: location - 1, length: 0))
       location = above.location
-      if let marker = listMarker(in: above, source: source) {
+      if let marker = ListMarker(in: above, of: source) {
         guard marker.range.location - above.location < column,
           !enclosedByCodeBlock(root, at: marker.range.location)
         else { continue }
@@ -471,7 +471,7 @@ extension MarkdownHighlighter {
   /// Whether `line` starts at column 0 with text that is not a list marker
   /// and not code. An empty item below such a line has no parent above it.
   private func endsLists(_ line: NSRange, root: Node, source: NSString) -> Bool {
-    guard line.length > 0, listMarker(in: line, source: source) == nil else { return false }
+    guard line.length > 0, ListMarker(in: line, of: source) == nil else { return false }
     let first = source.character(at: line.location)
     return !isIndentation(first) && !isNewline(first)
       && !enclosedByCodeBlock(root, at: line.location)
@@ -512,49 +512,10 @@ extension MarkdownHighlighter {
     return lines
   }
 
-  /// The marker range of `line` if it is optional indentation, a bullet
-  /// (`-`, `*`, `+`) or an ordered marker (`1.`, `1)`), then only spaces or
-  /// tabs, with at least one.
-  private func emptyMarker(in line: NSRange, source: NSString) -> (range: NSRange, ordered: Bool)? {
-    guard let marker = listMarker(in: line, source: source) else { return nil }
-    let end = line.location + line.length
-    var index = NSMaxRange(marker.range)
-    guard index < end, isIndentation(source.character(at: index)) else { return nil }
-    while index < end, isIndentation(source.character(at: index)) { index += 1 }
-    guard index == end || isNewline(source.character(at: index)) else { return nil }
+  /// Marker of `line` if the line is an empty list item.
+  private func emptyMarker(in line: NSRange, source: NSString) -> ListMarker? {
+    guard let marker = ListMarker(in: line, of: source), marker.isEmpty else { return nil }
     return marker
-  }
-
-  /// The marker range of `line` if it is optional indentation, then a bullet
-  /// (`-`, `*`, `+`) or an ordered marker (`1.`, `1)`), then a space, a tab,
-  /// or the line end.
-  private func listMarker(in line: NSRange, source: NSString) -> (range: NSRange, ordered: Bool)? {
-    var index = line.location
-    let end = line.location + line.length
-    while index < end, isIndentation(source.character(at: index)) { index += 1 }
-    let start = index
-    guard index < end else { return nil }
-    let first = source.character(at: index)
-    let ordered: Bool
-    if first == 0x2D || first == 0x2A || first == 0x2B {  // - * +
-      index += 1
-      ordered = false
-    } else {
-      // Up to nine digits, then `.` or `)`.
-      while index < end, index - start < 9, (0x30...0x39).contains(source.character(at: index)) {
-        index += 1
-      }
-      guard index > start, index < end,
-        source.character(at: index) == 0x2E || source.character(at: index) == 0x29
-      else { return nil }
-      index += 1
-      ordered = true
-    }
-    guard
-      index == end || isIndentation(source.character(at: index))
-        || isNewline(source.character(at: index))
-    else { return nil }
-    return (NSRange(location: start, length: index - start), ordered)
   }
 
   /// Applies the bullet tag, color, font, baseline offset, and kern.

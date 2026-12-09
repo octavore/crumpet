@@ -616,20 +616,6 @@ struct TextViewEditor: PlatformViewRepresentable {
 
     // MARK: List continuation
 
-    /// The list marker on a line, and what the *next* line should start with to
-    /// continue the list.
-    private struct ListItemPrefix {
-      /// Characters from the line start through the marker and its trailing
-      /// spacing (and any task checkbox): the run to drop when ending the list.
-      let length: Int
-      /// Text to open the continuation line: the same indentation and marker
-      /// (an ordered number incremented, an unordered bullet repeated).
-      let continuation: String
-      /// Whether the item has no content after its marker, i.e. an empty bullet
-      /// the user is pressing Enter on to leave the list.
-      let contentEmpty: Bool
-    }
-
     /// If the caret sits in a list item, handles Enter itself and returns true.
     /// On an empty item under another item it replaces the marker with the
     /// paragraph indent of that item. On an empty item with no item above it
@@ -651,19 +637,21 @@ struct TextViewEditor: PlatformViewRepresentable {
       }
       let line =
         str.substring(with: NSRange(location: para.location, length: lineLength)) as NSString
-      guard let prefix = parseListPrefix(line) else {
+      guard let marker = ListMarker(line: line) else {
         return continueItemParagraph(line, at: para.location, selection: sel, in: str)
       }
 
-      if prefix.contentEmpty {
+      if !marker.hasText {
         // Enter on an empty item under another item opens a paragraph of that
         // item: the marker is replaced by spaces up to its content column.
         // With no item above, the list ends: the marker is removed, leaving a
         // blank line with the caret where the marker was.
         let tab = clampedListIndent
         let column = leadingColumn(of: line as String, tab: tab)
-        let owner = enclosingLevels(above: para.location, in: str, tab: tab)
-          .last { $0.indent <= column }
+        let owner = enclosingLevels(
+          above: para.location, in: str, tab: tab, fences: currentFences()
+        )
+        .last { $0.indent <= column }
         let replacement = String(repeating: " ", count: owner?.content ?? 0)
         replaceText(
           replacement, in: NSRange(location: para.location, length: lineLength),
@@ -673,11 +661,41 @@ struct TextViewEditor: PlatformViewRepresentable {
         return true
       }
 
-      let insert = "\n" + prefix.continuation
+      let insert = "\n" + continuation(of: marker, in: line)
       replaceText(
         insert, in: sel,
         thenSelect: NSRange(location: sel.location + (insert as NSString).length, length: 0))
       return true
+    }
+
+    /// Text that opens the line after the item of `marker` in `line`. It has
+    /// the same indentation and spacing, the bullet repeated or the number
+    /// incremented, and an unchecked box if the item has a task checkbox.
+    private func continuation(of marker: ListMarker, in line: NSString) -> String {
+      let indent = line.substring(
+        with: NSRange(
+          location: marker.lineStart, length: marker.range.location - marker.lineStart))
+      let text = line.substring(with: marker.range)
+      let next = marker.number.map { "\($0 + 1)\(text.suffix(1))" } ?? text
+      let markerEnd = NSMaxRange(marker.range)
+      var spacing = line.substring(
+        with: NSRange(location: markerEnd, length: marker.spacingEnd - markerEnd))
+      // A marker at the line end has no spacing to copy.
+      if spacing.isEmpty { spacing = " " }
+      var task = ""
+      if marker.contentStart > marker.spacingEnd {
+        let boxEnd = marker.spacingEnd + 3
+        let boxSpacing = line.substring(
+          with: NSRange(location: boxEnd, length: marker.contentStart - boxEnd))
+        task = "[ ]" + (boxSpacing.isEmpty ? " " : boxSpacing)
+      }
+      return indent + next + spacing + task
+    }
+
+    /// Line ranges of the fenced code blocks in the text.
+    private func currentFences() -> [NSRange] {
+      guard let storage = textView?.optionalTextStorage else { return [] }
+      return FenceLines.blocks(in: storage.mutableString)
     }
 
     /// Resets the typing attributes to the body style. Used after Return
@@ -744,9 +762,10 @@ struct TextViewEditor: PlatformViewRepresentable {
       let tab = clampedListIndent
       let column = leadingColumn(of: line as String, tab: tab)
       guard
-        enclosingLevels(above: lineStart, in: str, tab: tab).contains(where: {
-          $0.content <= column
-        })
+        enclosingLevels(above: lineStart, in: str, tab: tab, fences: currentFences()).contains(
+          where: {
+            $0.content <= column
+          })
       else { return false }
       if blank {
         replaceText(
@@ -777,31 +796,12 @@ struct TextViewEditor: PlatformViewRepresentable {
         str.substring(with: NSRange(location: lineStart, length: sel.location - lineStart))
         as NSString
 
-      func isSpace(_ c: unichar) -> Bool { c == 0x20 || c == 0x09 }
-      func isDigit(_ c: unichar) -> Bool { c >= 0x30 && c <= 0x39 }
-      let length = before.length
-      var i = 0
-      while i < length, isSpace(before.character(at: i)) { i += 1 }
-      let markerStart = i
-      guard i < length else { return false }
-      let first = before.character(at: i)
-      if first == 0x2D || first == 0x2A || first == 0x2B {  // - * +
-        i += 1
-      } else if isDigit(first) {
-        while i < length, isDigit(before.character(at: i)) { i += 1 }
-        guard i < length, before.character(at: i) == 0x2E || before.character(at: i) == 0x29
-        else { return false }
-        i += 1
-      } else {
-        return false
-      }
       // At least one space, and nothing but spacing up to the caret.
-      let spacingStart = i
-      while i < length, isSpace(before.character(at: i)) { i += 1 }
-      guard i == length, i > spacingStart else { return false }
-      guard !highlighter.isInCodeBlock(at: sel.location) else { return false }
+      guard let marker = ListMarker(line: before), marker.isEmpty,
+        !highlighter.isInCodeBlock(at: sel.location)
+      else { return false }
 
-      let start = lineStart + markerStart
+      let start = lineStart + marker.range.location
       replaceText(
         "", in: NSRange(location: start, length: sel.location - start),
         thenSelect: NSRange(location: start, length: 0))
@@ -863,7 +863,7 @@ struct TextViewEditor: PlatformViewRepresentable {
       var handled = false
       // A fenced block is shifted as a unit, so the rewrite starts at its
       // opening line.
-      let fences = fenceBlocks(in: str)
+      let fences = currentFences()
       let selectedFence = fences.first { NSLocationInRange(block.location, $0) }
       let start = selectedFence?.location ?? block.location
       var pos = start
@@ -875,7 +875,7 @@ struct TextViewEditor: PlatformViewRepresentable {
       var fenceOpenColumn = 0
       // List items that enclose the current line, outermost first. The last
       // is the list item above the line.
-      var levels = enclosingLevels(above: start, in: str, tab: pad.count)
+      var levels = enclosingLevels(above: start, in: str, tab: pad.count, fences: fences)
       // Original indent and content columns of the last shifted list item, and
       // the columns it moved. Lines nested under that item move with it.
       var carry: (indent: Int, content: Int, shift: Int)?
@@ -943,19 +943,16 @@ struct TextViewEditor: PlatformViewRepresentable {
           // Blank lines are left alone and do not end the carry.
         } else if nested, let carry {
           out = shifted(text, by: carry.shift, tab: pad.count)
-        } else if parseListPrefix(content as NSString) != nil {
+        } else if let marker = ListMarker(line: content as NSString) {
           handled = true
+          let current = marker.columns(in: content as NSString, tab: pad.count)
           if outdent {
             // The item moves to the indent of its parent, which makes it
             // the parent's sibling. Without a parent it moves one step left.
-            let parent = columns(of: content, tab: pad.count).flatMap { current in
-              levels.last { $0.indent < current.indent }
-            }
+            let parent = levels.last { $0.indent < current.indent }
             let step = parent.map { column - $0.indent } ?? pad.count
             out = shifted(text, by: -step, tab: pad.count)
-          } else if let previous = levels.last,
-            let current = columns(of: content, tab: pad.count), current.indent <= previous.indent
-          {
+          } else if let previous = levels.last, current.indent <= previous.indent {
             let target: Int
             let number: Int?
             if let sibling = levels.first(where: { $0.indent > current.indent }) {
@@ -975,8 +972,7 @@ struct TextViewEditor: PlatformViewRepresentable {
           // An item that did not move does not carry its nested lines, so
           // selected nested items are still shifted on their own.
           let moved = leadingColumn(of: out, tab: pad.count) - column
-          let contentColumn = columns(of: content, tab: pad.count)?.content ?? column
-          carry = moved == 0 ? nil : (column, contentColumn, moved)
+          carry = moved == 0 ? nil : (column, current.content, moved)
         } else {
           carry = nil
           if outdent, let owner = levels.lastIndex(where: { $0.content <= column }) {
@@ -992,11 +988,11 @@ struct TextViewEditor: PlatformViewRepresentable {
         let delta = (out as NSString).length - (text as NSString).length
         if interruptsList(out) {
           levels = []
-        } else if let columns = columns(of: out, tab: pad.count) {
+        } else if let marker = ListMarker(line: out as NSString) {
+          let columns = marker.columns(in: out as NSString, tab: pad.count)
           levels.removeAll { $0.indent >= columns.indent }
           levels.append(
-            ListLevel(
-              indent: columns.indent, content: columns.content, number: orderedNumber(of: out)))
+            ListLevel(indent: columns.indent, content: columns.content, number: marker.number))
         } else if !blank {
           // A paragraph line ends the items it is not indented under.
           let outColumn = leadingColumn(of: out, tab: pad.count)
@@ -1026,29 +1022,6 @@ struct TextViewEditor: PlatformViewRepresentable {
       replaceText(
         result, in: rewritten, thenSelect: NSRange(location: newStart, length: newEnd - newStart))
       return true
-    }
-
-    /// Ranges of the fenced code blocks in `str`, from the opening line to the
-    /// end of the closing line. An unclosed fence runs to the end of the text.
-    private func fenceBlocks(in str: NSString) -> [NSRange] {
-      var blocks: [NSRange] = []
-      var open: Int?
-      var pos = 0
-      while pos < str.length {
-        let line = str.paragraphRange(for: NSRange(location: pos, length: 0))
-        let text = str.substring(with: line).drop { $0 == " " }
-        if text.hasPrefix("```") || text.hasPrefix("~~~") {
-          if let start = open {
-            blocks.append(NSRange(location: start, length: NSMaxRange(line) - start))
-            open = nil
-          } else {
-            open = line.location
-          }
-        }
-        pos = NSMaxRange(line)
-      }
-      if let start = open { blocks.append(NSRange(location: start, length: str.length - start)) }
-      return blocks
     }
 
     /// Leading indentation of `line` in columns, counting a tab as `tab` columns.
@@ -1119,13 +1092,14 @@ struct TextViewEditor: PlatformViewRepresentable {
     /// first. Scans up to the nearest line that ends a list. Blank lines are
     /// skipped. A paragraph line ends the items it is not indented under, since
     /// lazy continuation lines are not supported. The last item is the list
-    /// item nearest above the line.
-    private func enclosingLevels(above location: Int, in str: NSString, tab: Int) -> [ListLevel] {
+    /// item nearest above the line. `fences` are the fenced code block lines.
+    private func enclosingLevels(
+      above location: Int, in str: NSString, tab: Int, fences: [NSRange]
+    ) -> [ListLevel] {
       var levels: [ListLevel] = []
       // Largest content column of an item that can still enclose the line.
       var limit = Int.max
       var pos = location
-      let fences = fenceBlocks(in: str)
       while pos > 0 {
         var line = str.paragraphRange(for: NSRange(location: pos - 1, length: 0))
         // A fenced block counts as one paragraph line at its opening line.
@@ -1136,16 +1110,16 @@ struct TextViewEditor: PlatformViewRepresentable {
         let text = str.substring(with: line).trimmingCharacters(in: .newlines)
         if isBlank(text) { continue }
         if interruptsList(text) { break }
-        guard let columns = columns(of: text, tab: tab) else {
+        guard let marker = ListMarker(line: text as NSString) else {
           limit = min(limit, leadingColumn(of: text, tab: tab))
           if limit == 0 { break }
           continue
         }
+        let columns = marker.columns(in: text as NSString, tab: tab)
         if columns.content > limit { continue }
         if let inner = levels.first, columns.indent >= inner.indent { continue }
         levels.insert(
-          ListLevel(
-            indent: columns.indent, content: columns.content, number: orderedNumber(of: text)),
+          ListLevel(indent: columns.indent, content: columns.content, number: marker.number),
           at: 0)
         if columns.indent == 0 { break }
       }
@@ -1173,118 +1147,12 @@ struct TextViewEditor: PlatformViewRepresentable {
       }
     }
 
-    /// Range of the number of an ordered marker (`1.`, `2)`) after the leading
-    /// indentation of `line`. Nil if the line has no ordered marker.
-    private func orderedNumberRange(in line: String) -> NSRange? {
-      let ns = line as NSString
-      var i = 0
-      while i < ns.length, ns.character(at: i) == 0x20 || ns.character(at: i) == 0x09 { i += 1 }
-      let start = i
-      while i < ns.length, (0x30...0x39).contains(ns.character(at: i)) { i += 1 }
-      guard i > start, i < ns.length, ns.character(at: i) == 0x2E || ns.character(at: i) == 0x29
-      else { return nil }
-      return NSRange(location: start, length: i - start)
-    }
-
-    /// Number of the ordered marker of `line`. Nil if the line has none.
-    private func orderedNumber(of line: String) -> Int? {
-      guard parseListPrefix(line as NSString) != nil, let range = orderedNumberRange(in: line)
-      else { return nil }
-      return Int((line as NSString).substring(with: range))
-    }
-
     /// `line` with the number of its ordered marker replaced by `number`.
     /// Unchanged if the line has no ordered marker.
     private func renumbered(_ line: String, to number: Int) -> String {
-      guard let range = orderedNumberRange(in: line) else { return line }
-      return (line as NSString).replacingCharacters(in: range, with: String(number))
-    }
-
-    /// Indent column and content column of a list item line, counting a tab as
-    /// `tab` spaces. The content column is where text after the marker starts.
-    /// Nil if the line is not a list item.
-    private func columns(of line: String, tab: Int) -> (indent: Int, content: Int)? {
-      guard parseListPrefix(line as NSString) != nil else { return nil }
-      let chars = Array(line.utf16)
-      func isSpace(_ c: unichar) -> Bool { c == 0x20 || c == 0x09 }
-      var column = 0
-      var i = 0
-      func skipSpace() {
-        while i < chars.count, isSpace(chars[i]) {
-          column += chars[i] == 0x09 ? tab : 1
-          i += 1
-        }
-      }
-      skipSpace()
-      let indent = column
-      while i < chars.count, !isSpace(chars[i]) {
-        column += 1
-        i += 1
-      }
-      skipSpace()
-      return (indent, column)
-    }
-
-    /// Recognizes an ordered (`1.`, `2)`) or unordered (`-`, `*`, `+`) list marker
-    /// at the start of `line`, optionally followed by a task checkbox, and returns
-    /// how to continue it. Nil when the line isn't a list item. A bullet must be
-    /// followed by whitespace (or end the line) so `---` or `-word` aren't mistaken
-    /// for one.
-    private func parseListPrefix(_ line: NSString) -> ListItemPrefix? {
-      let length = line.length
-      func isSpace(_ c: unichar) -> Bool { c == 0x20 || c == 0x09 }
-      func isDigit(_ c: unichar) -> Bool { c >= 0x30 && c <= 0x39 }
-
-      var i = 0
-      while i < length, isSpace(line.character(at: i)) { i += 1 }
-      let indentEnd = i
-      guard i < length else { return nil }
-
-      let first = line.character(at: i)
-      var newMarker: String
-      if first == 0x2D || first == 0x2A || first == 0x2B {  // - * +
-        newMarker = line.substring(with: NSRange(location: i, length: 1))
-        i += 1
-      } else if isDigit(first) {
-        let numberStart = i
-        while i < length, isDigit(line.character(at: i)) { i += 1 }
-        guard i < length else { return nil }
-        let delim = line.character(at: i)
-        guard delim == 0x2E || delim == 0x29 else { return nil }  // . )
-        let number = Int(
-          line.substring(with: NSRange(location: numberStart, length: i - numberStart)))
-        i += 1
-        newMarker = "\((number ?? 0) + 1)\(delim == 0x2E ? "." : ")")"
-      } else {
-        return nil
-      }
-
-      // A real marker is followed by whitespace or the line's end.
-      guard i >= length || isSpace(line.character(at: i)) else { return nil }
-      let markerEnd = i
-      while i < length, isSpace(line.character(at: i)) { i += 1 }
-      let spacingEnd = i
-
-      // Optional task checkbox: [ ], [x], or [X]. A continued item starts unchecked.
-      var task = ""
-      if i + 2 < length, line.character(at: i) == 0x5B, line.character(at: i + 2) == 0x5D {
-        let mark = line.character(at: i + 1)
-        if mark == 0x20 || mark == 0x78 || mark == 0x58 {
-          i += 3
-          let boxEnd = i
-          while i < length, isSpace(line.character(at: i)) { i += 1 }
-          let boxSpacing = line.substring(with: NSRange(location: boxEnd, length: i - boxEnd))
-          task = "[ ]" + (boxSpacing.isEmpty ? " " : boxSpacing)
-        }
-      }
-
-      let indent = line.substring(with: NSRange(location: 0, length: indentEnd))
-      var spacing = line.substring(
-        with: NSRange(location: markerEnd, length: spacingEnd - markerEnd))
-      if spacing.isEmpty { spacing = " " }  // "- " at end of line kept no run to copy
-
-      return ListItemPrefix(
-        length: i, continuation: indent + newMarker + spacing + task, contentEmpty: i >= length)
+      let ns = line as NSString
+      guard let range = ListMarker(line: ns)?.numberRange else { return line }
+      return ns.replacingCharacters(in: range, with: String(number))
     }
 
     // MARK: Image paste

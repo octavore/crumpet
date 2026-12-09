@@ -192,7 +192,8 @@ final class MarkdownHighlighterTests: XCTestCase {
       for i in start..<end where source.character(at: i) != 10 && source.character(at: i) != 32 {
         let attrs = storage.attributes(at: i, effectiveRange: nil)
         let traits = (attrs[.font] as? NSFont)?.fontDescriptor.symbolicTraits ?? []
-        let label = "prefix '\(prefix)' at \(i) '\(source.substring(with: NSRange(location: i, length: 1)))'"
+        let label =
+          "prefix '\(prefix)' at \(i) '\(source.substring(with: NSRange(location: i, length: 1)))'"
         XCTAssertTrue(traits.contains(.monoSpace), "font \(label)")
         XCTAssertFalse(traits.contains(.bold), "bold \(label)")
         XCTAssertNil(attrs[.markdownMarker], "marker \(label)")
