@@ -38,7 +38,7 @@ struct ListLevels {
     case .interrupter:
       levels = []
     case .item(let item):
-      levels.removeAll { $0.indent >= item.indent }
+      levels.removeAll { $0.content > item.indent }
       levels.append(Level(indent: item.indent, content: item.content, number: item.number))
     case .paragraph, .code(.open):
       levels.removeAll { $0.content > column }
