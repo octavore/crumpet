@@ -624,11 +624,13 @@ struct TextViewEditor: PlatformViewRepresentable {
     /// the line and opens the next item with a fresh marker (the number bumped for
     /// an ordered list). On a paragraph line of a list item it keeps the line
     /// indent. Returns false for any other line, letting the text view insert
-    /// an ordinary newline.
+    /// an ordinary newline. Returns false in a code block.
     func handleListNewline() -> Bool {
       guard let tv = textView, let storage = tv.optionalTextStorage else { return false }
       let str = storage.mutableString
       let sel = tv.selectedRange
+      highlighter.flushPendingParse(storage)
+      guard !highlighter.isInCodeBlock(at: sel.location) else { return false }
       let para = str.paragraphRange(for: NSRange(location: sel.location, length: 0))
 
       // Parse the line without its trailing newline.
