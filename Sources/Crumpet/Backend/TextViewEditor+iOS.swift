@@ -128,7 +128,12 @@
     func textView(
       _ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
     ) -> Bool {
-      if text.isEmpty, range.length == 1, handleListBackspace() { return false }
+      // Forward Delete ends after the caret and is left to the text view.
+      if text.isEmpty, range.length == 1,
+        NSMaxRange(range) == textView.selectedRange.location, handleListBackspace()
+      {
+        return false
+      }
       switch text {
       case "\n": return !handleListNewline()
       case "\t": return !handleTab()
