@@ -447,11 +447,13 @@ final class MarkdownHighlighter: NSObject {
     targets.contains { NSIntersectionRange(range, $0).length > 0 }
   }
 
-  /// Title for a level-1 heading, otherwise the heading style.
+  /// Style for the heading level of `node`. Levels 4 to 6 share one style.
   private func headingStyle(for node: Node) -> TextStyle {
     for index in 0..<node.childCount {
       switch node.child(at: index)?.nodeType ?? "" {
       case "atx_h1_marker", "setext_h1_underline": return .title
+      case "atx_h3_marker": return .subheading
+      case "atx_h4_marker", "atx_h5_marker", "atx_h6_marker": return .minorHeading
       default: continue
       }
     }

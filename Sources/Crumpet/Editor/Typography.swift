@@ -386,6 +386,12 @@ public enum TextStyle: String, CaseIterable, Identifiable, Sendable {
   /// A `## ` heading, semibold, at 22:17 of the base size, scaled with the
   /// title ratio and floored at 1x.
   case heading
+  /// A `### ` heading, semibold, at 19:17 of the base size, scaled with the
+  /// title ratio and floored at 1x.
+  case subheading
+  /// A `#### ` to `###### ` heading, semibold, at the base size. Scaled with
+  /// the title ratio from a 1x baseline, so it is never below the base size.
+  case minorHeading
   /// A paragraph with no heading prefix, at the base size.
   case body
 
@@ -397,6 +403,8 @@ public enum TextStyle: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .title: "Title"
     case .heading: "Heading"
+    case .subheading: "Subheading"
+    case .minorHeading: "Minor Heading"
     case .body: "Body"
     }
   }
@@ -409,6 +417,7 @@ public enum TextStyle: String, CaseIterable, Identifiable, Sendable {
     let base = style.baseSize
     let headingScale = style.titleRatio / Typography.defaultTitleRatio
     let headingRatio = max(1.0, 22.0 / 17.0 * headingScale)
+    let subheadingRatio = max(1.0, 19.0 / 17.0 * headingScale)
     let family = style.family
     let custom = style.customFontName
     return switch self {
@@ -418,6 +427,11 @@ public enum TextStyle: String, CaseIterable, Identifiable, Sendable {
     case .heading:
       family.font(
         ofSize: (base * headingRatio).rounded(), weight: .semibold, customFontName: custom)
+    case .subheading:
+      family.font(
+        ofSize: (base * subheadingRatio).rounded(), weight: .semibold, customFontName: custom)
+    case .minorHeading:
+      family.font(ofSize: base, weight: .semibold, customFontName: custom)
     case .body: family.font(ofSize: base, weight: .regular, customFontName: custom)
     }
   }
@@ -449,13 +463,16 @@ public enum TextStyle: String, CaseIterable, Identifiable, Sendable {
     ]
   }
 
-  /// A suggested menu shortcut key: `1` for title, `2` for heading, and `0`
-  /// for body. The editor installs no shortcuts; pair the key with modifiers
-  /// in your own `keyboardShortcut(_:modifiers:)`. The example app uses ⌥⌘.
+  /// A suggested menu shortcut key: `1` for title, `2` for heading, `3` for
+  /// subheading, `4` for minor heading, and `0` for body. The editor installs
+  /// no shortcuts; pair the key with modifiers in your own
+  /// `keyboardShortcut(_:modifiers:)`. The example app uses ⌥⌘.
   public var shortcutKey: KeyEquivalent {
     switch self {
     case .title: "1"
     case .heading: "2"
+    case .subheading: "3"
+    case .minorHeading: "4"
     case .body: "0"
     }
   }
@@ -464,6 +481,8 @@ public enum TextStyle: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .title: "# "
     case .heading: "## "
+    case .subheading: "### "
+    case .minorHeading: "#### "
     case .body: ""
     }
   }

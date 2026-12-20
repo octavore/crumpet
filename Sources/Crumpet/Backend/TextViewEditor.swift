@@ -579,7 +579,8 @@ struct TextViewEditor: PlatformViewRepresentable {
     // MARK: Block prefixes
 
     /// Replaces the heading prefix on the current paragraph with the one for
-    /// `style` (e.g. `# ` for title, `## ` for heading, none for body).
+    /// `style` (e.g. `# ` for title, `## ` for heading, none for body). Any
+    /// existing prefix from `# ` to `###### ` is replaced.
     private func applyBlockPrefix(_ style: TextStyle) {
       guard let tv = textView, let storage = tv.optionalTextStorage else { return }
       let str = storage.mutableString
@@ -587,7 +588,7 @@ struct TextViewEditor: PlatformViewRepresentable {
       let paraStart = str.paragraphRange(for: sel).location
 
       // Strip any existing heading prefix (longest first to avoid partial matches).
-      let knownPrefixes = ["## ", "# "]
+      let knownPrefixes = ["###### ", "##### ", "#### ", "### ", "## ", "# "]
       var existingLen = 0
       for prefix in knownPrefixes {
         let pLen = (prefix as NSString).length
