@@ -72,7 +72,7 @@ struct MarkdownLine {
     _ range: NSRange, column: Int, textStart: Int, tab: Int, _ source: NSString,
     _ codeBlock: ((Int) -> Int?)?
   ) -> Kind {
-    if textStart >= NSMaxRange(range) || isLineBreak(source.character(at: textStart)) {
+    if textStart >= NSMaxRange(range) || ListMarker.isLineBreak(source.character(at: textStart)) {
       return .blank
     }
     if let codeBlock, let start = codeBlock(textStart) {
@@ -103,9 +103,8 @@ struct MarkdownLine {
     let next = NSMaxRange(range)
     guard next < source.length else { return .close }
     let line = source.paragraphRange(for: NSRange(location: next, length: 0))
-    var index = line.location
-    while index < NSMaxRange(line), ListMarker.isSpace(source.character(at: index)) { index += 1 }
-    return codeBlock(index) == blockStart ? .body : .close
+    let textStart = MarkdownLine(line, in: source).textStart
+    return codeBlock(textStart) == blockStart ? .body : .close
   }
 
   /// Whether the text of this line opens a block that ends a paragraph: an
@@ -125,7 +124,7 @@ struct MarkdownLine {
     while index < NSMaxRange(range), source.character(at: index) == 0x23 { index += 1 }
     guard index > textStart, index - textStart <= 6 else { return false }
     return index == NSMaxRange(range) || ListMarker.isSpace(source.character(at: index))
-      || isLineBreak(source.character(at: index))
+      || ListMarker.isLineBreak(source.character(at: index))
   }
 
   /// Whether `range` has three or more backticks or tildes of one kind at
@@ -145,16 +144,12 @@ struct MarkdownLine {
     var count = 0
     for index in range.location..<NSMaxRange(range) {
       let character = source.character(at: index)
-      if ListMarker.isSpace(character) || isLineBreak(character) { continue }
+      if ListMarker.isSpace(character) || ListMarker.isLineBreak(character) { continue }
       guard character == 0x2D || character == 0x2A || character == 0x5F else { return false }
       if let mark, mark != character { return false }
       mark = character
       count += 1
     }
     return count >= 3
-  }
-
-  static func isLineBreak(_ character: unichar) -> Bool {
-    character == 0x0A || character == 0x0D || character == 0x2028 || character == 0x2029
   }
 }

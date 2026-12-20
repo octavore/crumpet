@@ -10,7 +10,8 @@ import Foundation
 /// of the text above and ends no items.
 ///
 /// A run starts at a line that resets the stack: a line at column 0 with text
-/// that is not a list marker, after a blank line or at the text start.
+/// that is not a list marker, if it interrupts a list, follows a blank line,
+/// or starts the text.
 ///
 /// Empty items are items like any other. Code blocks are taken from the
 /// caller. A code line is not a list item, and only the first line of a code
@@ -23,8 +24,6 @@ struct ListLayout {
     /// Start of the item text on the marker line. For an empty item it is
     /// after the marker and one space, as it is once the item has text.
     let contentStart: Int
-    /// Indent column of the marker.
-    let indent: Int
     /// Column that continuation lines are indented to.
     let content: Int
     /// Index of the enclosing item. Nil for a top-level item.
@@ -139,8 +138,8 @@ struct ListLayout {
           let (contentStart, content) = Self.content(of: item)
           items.append(
             Item(
-              marker: marker, contentStart: contentStart, indent: item.indent, content: content,
-              parent: parent, group: group))
+              marker: marker, contentStart: contentStart, content: content, parent: parent,
+              group: group))
           childGroup.append(nil)
           stack.append(items.count - 1)
           lines.append(Line(range: line, item: items.count - 1, owner: nil, continuation: 0))
@@ -211,13 +210,15 @@ struct ListLayout {
   }
 
   /// Whether `line` has text at column 0 that is not a list marker, and
-  /// follows a blank line or starts the text. Such a line is not a lazy
-  /// continuation line, so no item encloses it and a run can start there.
+  /// interrupts a list, follows a blank line, or starts the text. Such a line
+  /// is not a lazy continuation line, so no item encloses it and a run can
+  /// start there.
   static func opensRun(_ line: NSRange, in source: NSString) -> Bool {
     guard line.length > 0 else { return false }
     let text = MarkdownLine(line, in: source)
     switch text.kind {
     case .blank, .item: return false
+    case .interrupter: return true
     default: break
     }
     guard text.column == 0 else { return false }

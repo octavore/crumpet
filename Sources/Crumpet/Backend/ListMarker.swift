@@ -101,7 +101,7 @@ struct ListMarker {
 
   private static func isDigit(_ character: unichar) -> Bool { (0x30...0x39).contains(character) }
 
-  private static func isLineBreak(_ character: unichar) -> Bool {
+  static func isLineBreak(_ character: unichar) -> Bool {
     character == 0x0A || character == 0x0D || character == 0x2028 || character == 0x2029
   }
 }

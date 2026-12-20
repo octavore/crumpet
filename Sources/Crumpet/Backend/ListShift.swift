@@ -15,28 +15,22 @@ struct ListLevels {
 
   private(set) var levels: [Level] = []
 
-  init() {}
-
   /// Levels at the start of the line at `location`. Reads the lines of the
   /// run above it, as `ListLayout.runStart(at:in:)` returns.
   init(above location: Int, in source: NSString, tab: Int, codeBlock: @escaping (Int) -> Int?) {
     var position = ListLayout.runStart(at: location, in: source)
     while position < location {
       let range = source.paragraphRange(for: NSRange(location: position, length: 0))
-      advance(MarkdownLine(range, in: source, tab: tab, codeBlock: codeBlock))
+      let line = MarkdownLine(range, in: source, tab: tab, codeBlock: codeBlock)
+      advance(line.kind, column: line.column)
       position = NSMaxRange(range)
     }
   }
 
-  /// Updates the levels for a line that has been read. A blank line and the
-  /// lines of a code block after its first line change nothing. A text line
-  /// ends the items it is not indented under.
-  mutating func advance(_ line: MarkdownLine) {
-    advance(line.kind, column: line.column)
-  }
-
-  /// Updates the levels for a line of `kind` with its text at `column`. The
-  /// first line of a code block counts as a text line.
+  /// Updates the levels for a line of `kind` with its text at `column`. A
+  /// blank line and the lines of a code block after its first line change
+  /// nothing. A text line or the first line of a code block ends the items it
+  /// is not indented under.
   mutating func advance(_ kind: MarkdownLine.Kind, column: Int) {
     switch kind {
     case .blank, .code(.body), .code(.close):
@@ -285,7 +279,7 @@ struct ListShift {
       }
       planned.append(Planned(range: line.range, out: out))
     }
-    return handled && !planned.isEmpty ? planned : nil
+    return handled ? planned : nil
   }
 
   /// Column shift of an item line, and the number it takes if it is
@@ -342,8 +336,7 @@ struct ListShift {
   /// Unchanged if the line has no ordered marker.
   private static func renumbered(_ line: String, to number: Int) -> String {
     let ns = line as NSString
-    let marker = ListMarker(in: NSRange(location: 0, length: ns.length), of: ns)
-    guard let range = marker?.numberRange else { return line }
+    guard let range = ListMarker(line: ns)?.numberRange else { return line }
     return ns.replacingCharacters(in: range, with: String(number))
   }
 }

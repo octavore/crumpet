@@ -217,13 +217,7 @@ final class MarkdownHighlighter: NSObject {
   /// False before the first parse.
   func isInCodeBlock(at offset: Int) -> Bool {
     guard let root = tree?.rootNode else { return false }
-    return enclosedByCodeBlock(root, at: offset)
-  }
-
-  /// Whether `offset` is inside a code block in the tree `root` belongs to.
-  /// That tree must describe the text `offset` was measured in.
-  func enclosedByCodeBlock(_ root: Node, at offset: Int) -> Bool {
-    codePosition(root, at: offset) != nil
+    return codePosition(root, at: offset) != nil
   }
 
   /// Position of an offset in a code block.
@@ -241,7 +235,20 @@ final class MarkdownHighlighter: NSObject {
   /// outside code blocks. That tree must describe the text `offset` was
   /// measured in.
   func codePosition(_ root: Node, at offset: Int) -> CodePosition? {
+    codeBlock(root, at: offset)?.position
+  }
+
+  /// Code block that holds `offset` in the tree `root` belongs to, with the
+  /// position of `offset` in it. Nil outside code blocks.
+  private func codeBlock(_ root: Node, at offset: Int) -> (node: Node, position: CodePosition)? {
     guard let block = ancestor(at: offset, root: root, in: Self.codeBlocks) else { return nil }
+    guard let position = position(of: offset, in: block) else { return nil }
+    return (block, position)
+  }
+
+  /// Position of `offset` in the code block `block`. Nil after the closing
+  /// delimiter of a fenced block.
+  private func position(of offset: Int, in block: Node) -> CodePosition? {
     guard block.nodeType == "fenced_code_block" else { return .indented }
     // A fenced block in a list item extends over the indentation of the next
     // line. The block ends at its closing delimiter.
@@ -261,18 +268,18 @@ final class MarkdownHighlighter: NSObject {
   /// to. Nil outside code blocks and after the closing delimiter of a fenced
   /// block.
   func codeBlockStart(_ root: Node, at offset: Int) -> Int? {
-    guard let position = codePosition(root, at: offset), position != .fenceEnd,
-      let block = ancestor(at: offset, root: root, in: Self.codeBlocks)
-    else { return nil }
-    return nsRange(block.byteRange).location
+    guard let block = codeBlock(root, at: offset), block.position != .fenceEnd else { return nil }
+    return nsRange(block.node.byteRange).location
   }
 
   /// Start of the fenced code block that holds `offset` in the current tree.
   /// Nil outside fenced blocks, after the closing delimiter, and before the
   /// first parse.
   func fencedBlockStart(at offset: Int) -> Int? {
-    guard let root = tree?.rootNode, codePosition(root, at: offset) == .fenced else { return nil }
-    return codeBlockStart(root, at: offset)
+    guard let root = tree?.rootNode, let block = codeBlock(root, at: offset),
+      block.position == .fenced
+    else { return nil }
+    return nsRange(block.node.byteRange).location
   }
 
   private static let codeBlocks: Set<String> = ["fenced_code_block", "indented_code_block"]

@@ -160,9 +160,10 @@ extension MarkdownHighlighter {
         storage.addAttribute(
           .font, value: style.bodyFont, range: NSRange(location: line.location, length: leading))
       }
-      let count = indentation(of: line, upTo: column, in: source)
-      let width = storage.attributedSubstring(from: NSRange(location: line.location, length: count))
-        .size().width
+      // `column` counts leading whitespace characters, so it is a length.
+      let width = storage.attributedSubstring(
+        from: NSRange(location: line.location, length: column)
+      ).size().width
       let aligned = NSMutableParagraphStyle()
       aligned.setParagraphStyle(itemStyle)
       aligned.firstLineHeadIndent = max(0, itemStyle.headIndent - width)
