@@ -52,9 +52,9 @@ extension MarkdownHighlighter {
     else { return para }
     styleBlock(
       root, in: storage, source: source, targets: [para], base: content.location, phase: .inline)
-    // The local tree misses an empty item below another item's text, such as
-    // the one Return opens under a nested item.
-    tagEmptyMarkers(in: [para], root: nil, source: source, storage: storage)
+    if case .item(let item) = MarkdownLine(para, in: source).kind {
+      tagListMarker(item.marker, in: storage)
+    }
     return para
   }
 
@@ -148,16 +148,27 @@ extension MarkdownHighlighter {
   }
 
   /// Ranges a reparse restyles for `targets`. Each target grows to whole
-  /// blocks in the old and new trees, then to whole paragraphs. Expanding
-  /// against the old tree resets styling from a block that has since split
-  /// or shrunk. Empty list items the restyle can re-indent are added.
+  /// blocks in the old and new trees, then to whole list runs, then to whole
+  /// blocks and paragraphs again. Expanding against the old tree resets
+  /// styling from a block that has since split or shrunk. Overlapping ranges
+  /// are merged.
   private func restyleRanges(
     _ targets: [NSRange], oldRoot: Node?, root: Node, source: NSString
   ) -> [NSRange] {
     var targets = targets
     if let oldRoot { targets = blocks(covering: targets, root: oldRoot) }
-    let expanded = paragraphs(covering: blocks(covering: targets, root: root), in: source)
-    return expanded + emptyMarkerLines(after: expanded, root: root, in: source)
+    targets = paragraphs(covering: blocks(covering: targets, root: root), in: source)
+    targets = listRuns(covering: targets, in: source)
+    targets = paragraphs(covering: blocks(covering: targets, root: root), in: source)
+    var merged: [NSRange] = []
+    for range in targets.sorted(by: { $0.location < $1.location }) {
+      if let last = merged.last, range.location <= NSMaxRange(last) {
+        merged[merged.count - 1] = NSUnionRange(last, range)
+      } else {
+        merged.append(range)
+      }
+    }
+    return merged
   }
 
   /// Runs a scheduled reparse now. Used by tests.

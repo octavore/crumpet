@@ -86,18 +86,15 @@ struct ListMarker {
     ordered ? NSRange(location: range.location, length: range.length - 1) : nil
   }
 
-  /// Indent column of the marker and column after its spacing, counting a
-  /// tab as `tab` columns. `source` is the text the marker was read from.
-  func columns(in source: NSString, tab: Int) -> (indent: Int, content: Int) {
-    var indent = 0
-    for index in lineStart..<range.location {
-      indent += source.character(at: index) == 0x09 ? tab : 1
-    }
+  /// Column after the marker and its spacing. The marker starts at column
+  /// `indent`. A tab counts as `tab` columns. `source` is the text the marker
+  /// was read from.
+  func contentColumn(indent: Int, in source: NSString, tab: Int) -> Int {
     var content = indent + range.length
     for index in NSMaxRange(range)..<spacingEnd {
       content += source.character(at: index) == 0x09 ? tab : 1
     }
-    return (indent, content)
+    return content
   }
 
   static func isSpace(_ character: unichar) -> Bool { character == 0x20 || character == 0x09 }

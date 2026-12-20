@@ -226,6 +226,20 @@
             let beforeText = source.components(separatedBy: "\n")
             let before = textOffsets(tv)
             let beforeBullets = bulletLines(tv)
+            // Shifts read code blocks from the tree. A fence the tree does not
+            // read as a fenced block, such as one under an empty item that
+            // reads as a setext underline, is not shifted as a unit.
+            var treeReadsFences = true
+            if operation == "tab" || operation == "backtab" {
+              coordinator?.highlighter.flushPendingParse(storage)
+              for index in fenceLines(lines).indices {
+                let lineStart = lines[..<index].reduce(0) { $0 + ($1 as NSString).length + 1 }
+                let indent = lines[index].prefix { $0 == " " }.count
+                if coordinator?.highlighter.fencedBlockStart(at: lineStart + indent) == nil {
+                  treeReadsFences = false
+                }
+              }
+            }
             switch operation {
             case "enter":
               _ = coordinator?.textView(tv, doCommandBy: #selector(NSResponder.insertNewline(_:)))
@@ -247,8 +261,8 @@
                 "doc \(docIndex) seed \(seed) \(message) after \(log)\nBEFORE \(source.debugDescription)\nAFTER \(tv.string.debugDescription)"
               )
             }
-            if operation == "tab" || operation == "backtab", !fenceLines(afterText).intact,
-              fenceLines(beforeText).intact
+            if operation == "tab" || operation == "backtab", treeReadsFences,
+              !fenceLines(afterText).intact, fenceLines(beforeText).intact
             {
               fail("\(operation) broke a fence")
               break

@@ -58,10 +58,6 @@ final class MarkdownHighlighter: NSObject {
   /// By `didProcessEditing` the range has been widened to whole paragraphs.
   private var touchedRange: NSRange?
 
-  /// Paragraphs given a list item indent during the current restyle. They
-  /// can extend past the restyled ranges, and are aligned with them.
-  var indentedParagraphs: [NSRange] = []
-
   /// When true, `applyEdit` and `runFullParse` print timings.
   var debugTiming = false
 
@@ -261,6 +257,24 @@ final class MarkdownHighlighter: NSObject {
     return offset == end ? .fenceEnd : nil
   }
 
+  /// Start of the code block that holds `offset` in the tree `root` belongs
+  /// to. Nil outside code blocks and after the closing delimiter of a fenced
+  /// block.
+  func codeBlockStart(_ root: Node, at offset: Int) -> Int? {
+    guard let position = codePosition(root, at: offset), position != .fenceEnd,
+      let block = ancestor(at: offset, root: root, in: Self.codeBlocks)
+    else { return nil }
+    return nsRange(block.byteRange).location
+  }
+
+  /// Start of the fenced code block that holds `offset` in the current tree.
+  /// Nil outside fenced blocks, after the closing delimiter, and before the
+  /// first parse.
+  func fencedBlockStart(at offset: Int) -> Int? {
+    guard let root = tree?.rootNode, codePosition(root, at: offset) == .fenced else { return nil }
+    return codeBlockStart(root, at: offset)
+  }
+
   private static let codeBlocks: Set<String> = ["fenced_code_block", "indented_code_block"]
 
   /// The node at `offset`, or its nearest ancestor, whose type is in `types`.
@@ -305,21 +319,23 @@ final class MarkdownHighlighter: NSObject {
   func restyle(
     ranges: [NSRange], root: Node, source: NSString, in storage: NSTextStorage
   ) {
-    for range in ranges where range.length > 0 {
+    let ranges = ranges.filter { $0.length > 0 }
+    for range in ranges {
       storage.setAttributes(style.bodyAttributes, range: range)
     }
-    indentedParagraphs = []
     styleBlock(root, in: storage, source: source, targets: ranges, phase: .block)
-    indentEmptyMarkers(in: ranges, root: root, source: source, storage: storage)
-    // Item indents are applied to whole items, which can reach past `ranges`.
-    alignListContinuations(in: ranges + indentedParagraphs, source: source, storage: storage)
-    indentedParagraphs = []
+    let lists = ranges.map {
+      applyListLayout(in: $0, root: root, source: source, storage: storage)
+    }
+    alignListContinuations(in: ranges, source: source, storage: storage)
     stampBlockBase(ranges: ranges, source: source, in: storage)
     styleBlock(root, in: storage, source: source, targets: ranges, phase: .inline)
-    tagEmptyMarkers(in: ranges, root: root, source: source, storage: storage)
+    for (layout, range) in zip(lists, ranges) {
+      tagListMarkers(layout, in: range, storage: storage)
+    }
     // Resetting fonts drops the fallback fonts attribute fixing chose for
     // characters the style font lacks. Fix them again.
-    for range in ranges where range.length > 0 {
+    for range in ranges {
       storage.fixAttributes(
         in: NSIntersectionRange(range, NSRange(location: 0, length: storage.length)))
     }
@@ -350,19 +366,15 @@ final class MarkdownHighlighter: NSObject {
 
   /// Styles `node` and its descendants that intersect `targets`. `base` is
   /// the document offset of the parsed text: zero for the whole-document
-  /// tree, the paragraph's location for a local parse. `widestMarker` is the
-  /// widest ordered marker of the enclosing list. `itemTextIndent` is the text
-  /// indent of the enclosing list item.
+  /// tree, the paragraph's location for a local parse. Lists are styled by
+  /// `applyListLayout`.
   func styleBlock(
     _ node: Node, in storage: NSTextStorage, source: NSString, targets: [NSRange], base: Int = 0,
-    phase: Phase, widestMarker: Int = 0, itemTextIndent: CGFloat? = nil
+    phase: Phase
   ) {
     let range = nsRange(node.byteRange, base: base)
     guard intersects(range, targets) else { return }
 
-    // Length of the widest ordered marker among the children of a list.
-    var childWidestMarker = 0
-    var childTextIndent = itemTextIndent
     switch node.nodeType ?? "" {
     case "atx_heading", "setext_heading":
       // Setext headings are left as plain text, since a `-` line under a list
@@ -394,22 +406,6 @@ final class MarkdownHighlighter: NSObject {
         styleInline(node, range: range, in: storage, source: source, base: base)
       }
       return
-    case "list":
-      if phase == .block {
-        childWidestMarker = widestOrderedMarker(in: node, source: source, base: base)
-      }
-    case "list_item":
-      // A nested item overrides this indent with its own.
-      if phase == .block {
-        childTextIndent = applyListIndent(
-          node, range: range, in: storage, source: source, base: base, widestMarker: widestMarker,
-          parentTextIndent: itemTextIndent)
-      }
-      // The bullet's font is per-character, so it is applied in the inline
-      // pass. The keystroke path then re-applies it too.
-      if phase == .inline {
-        tagUnorderedBullet(node, in: storage, source: source, base: base)
-      }
     case "inline":
       if phase == .inline {
         styleInline(node, range: range, in: storage, source: source, base: base)
@@ -419,16 +415,9 @@ final class MarkdownHighlighter: NSObject {
       break
     }
 
-    // An item indent covers the whole item, so nested items are restyled with
-    // it. Otherwise the outer indent replaces the indent of nested items
-    // outside `targets`.
-    let childTargets =
-      node.nodeType == "list_item" && phase == .block ? targets + [range] : targets
     for index in 0..<node.childCount {
       if let child = node.child(at: index) {
-        styleBlock(
-          child, in: storage, source: source, targets: childTargets, base: base, phase: phase,
-          widestMarker: childWidestMarker, itemTextIndent: childTextIndent)
+        styleBlock(child, in: storage, source: source, targets: targets, base: base, phase: phase)
       }
     }
   }
@@ -636,28 +625,18 @@ final class MarkdownHighlighter: NSObject {
       if let end = enclosingBlock(at: last, root: root) {
         expanded = NSUnionRange(expanded, end)
       }
-      // Item indents depend on the items around them. An edit that changes
-      // the nesting restyles the whole list, including the code blocks and
-      // items below it.
-      for offset in [range.location, last] {
-        if let list = outermostList(at: offset, root: root) {
-          expanded = NSUnionRange(expanded, nsRange(list.byteRange))
-        }
-      }
       return expanded
     }
   }
 
-  /// The outermost list that contains `offset`.
-  private func outermostList(at offset: Int, root: Node) -> Node? {
-    let byte = UInt32(max(0, min(offset, length)) * 2)
-    var node = root.descendant(in: byte..<byte)
-    var found: Node?
-    while let current = node {
-      if current.nodeType == "list" { found = current }
-      node = current.parent
+  /// Grows each range to the list runs at either end. Item indents depend on
+  /// the items above and below them, so a run is restyled as a unit.
+  func listRuns(covering ranges: [NSRange], in source: NSString) -> [NSRange] {
+    ranges.map { range in
+      let start = ListLayout.runStart(at: range.location, in: source)
+      let end = ListLayout.runEnd(at: NSMaxRange(range), in: source)
+      return NSRange(location: start, length: max(end, NSMaxRange(range)) - start)
     }
-    return found
   }
 
   private func enclosingBlock(at offset: Int, root: Node) -> NSRange? {

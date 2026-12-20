@@ -70,12 +70,18 @@ final class MarkdownHighlighterTests: XCTestCase {
     XCTAssertEqual(more.firstLineHeadIndent + spaces, item.headIndent, accuracy: 0.01)
   }
 
-  /// A lazy continuation line at column 0 is not indented.
-  func testLazyContinuationLineIsNotIndented() {
-    let storage = styled("- p\nlazy\n")
-    let lazy = paragraphStyle(storage, at: 4)
-    XCTAssertEqual(lazy.firstLineHeadIndent, 0, accuracy: 0.01)
-    XCTAssertEqual(lazy.headIndent, 0, accuracy: 0.01)
+  /// A lazy continuation line is drawn at the item text, also when typed.
+  /// A line at column 0 after a blank line is not indented.
+  func testLazyContinuationLineAlignsWithItemText() {
+    for storage in [styled("- p\nlazy\n"), typed("- p\nlazy\n")] {
+      let item = paragraphStyle(storage, at: 0)
+      let lazy = paragraphStyle(storage, at: 4)
+      XCTAssertEqual(lazy.firstLineHeadIndent, item.headIndent, accuracy: 0.01)
+      XCTAssertEqual(lazy.headIndent, item.headIndent, accuracy: 0.01)
+    }
+    let after = paragraphStyle(styled("- p\n\nafter\n"), at: 5)
+    XCTAssertEqual(after.firstLineHeadIndent, 0, accuracy: 0.01)
+    XCTAssertEqual(after.headIndent, 0, accuracy: 0.01)
   }
 
   /// A line under a nested item that reaches only the outer item content
