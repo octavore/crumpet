@@ -273,7 +273,7 @@ extension MarkdownHighlighter {
         ofSize: style.baseSize * bullet.markerScale, weight: .regular,
         customFontName: style.customFontName)
       if bullet.markerScale != 1 {
-        // `shouldSetLineFragmentRect` keeps the larger font from growing the line.
+        // `shouldSetLineFragmentRect` prevents the larger font from growing the line.
         storage.addAttribute(.font, value: markerFont, range: bulletRange)
       }
       // Centers the glyph on the body font's x-height.

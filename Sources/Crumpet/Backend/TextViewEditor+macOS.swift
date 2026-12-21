@@ -199,7 +199,7 @@
     }
 
     /// Moves focus into a table cell if the caret lands in concealed table
-    /// source, and keeps the editor caret where it was.
+    /// source. The editor caret does not move.
     func textView(
       _ textView: NSTextView, willChangeSelectionFromCharacterRange oldRange: NSRange,
       toCharacterRange newRange: NSRange

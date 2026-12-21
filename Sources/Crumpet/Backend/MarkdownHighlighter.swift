@@ -355,7 +355,7 @@ final class MarkdownHighlighter: NSObject {
   /// whole paragraph on the next keystroke.
   private func stampBlockBase(ranges: [NSRange], source: NSString, in storage: NSTextStorage) {
     forEachLine(covering: ranges.filter { $0.length > 0 }, in: source) { para in
-      // Filtering out `.blockBase` keeps a base from nesting inside another.
+      // Filtering out `.blockBase` prevents a base from nesting inside another.
       let base = storage.attributes(at: para.location, effectiveRange: nil)
         .filter { !Self.perCharacterKeys.contains($0.key) }
       storage.addAttribute(.blockBase, value: base, range: para)

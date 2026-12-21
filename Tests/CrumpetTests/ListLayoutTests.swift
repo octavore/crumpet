@@ -95,7 +95,7 @@ final class ListLayoutTests: XCTestCase {
     XCTAssertNotEqual(result.items[1].group, result.items[2].group)
   }
 
-  /// Later lines of a code block keep the owner of the first line, also if
+  /// Later lines of a code block have the owner of the first line, also if
   /// they are indented less or look like list items.
   func testCodeLinesKeepOpenerOwner() {
     let result = layout("- a\n  - b\n  ```\n  - x\n  ```\n  - c\n", code: [2...4])

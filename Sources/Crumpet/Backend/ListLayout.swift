@@ -15,7 +15,7 @@ import Foundation
 ///
 /// Empty items are items like any other. Code blocks are taken from the
 /// caller. A code line is not a list item, and only the first line of a code
-/// block ends items. Later lines of the block keep the item of the first line.
+/// block ends items. Later lines of the block belong to the item of the first line.
 /// Columns count a tab as four columns.
 struct ListLayout {
   /// List item that starts on a line of the run.
