@@ -60,6 +60,13 @@ final class ListShiftTests: XCTestCase {
     XCTAssertEqual(shift("- a\n  text\n", lines: 1...1, outdent: true), "- a\ntext\n")
   }
 
+  /// A removed tab that spans past the shift is replaced by spaces for the
+  /// columns left over.
+  func testOutdentReplacesOvershootingTabWithSpaces() {
+    XCTAssertEqual(
+      shift("- a\n\t text\n", lines: 1...1, outdent: true), "- a\n  text\n")
+  }
+
   /// A marker left of the content column of the item above is its sibling.
   func testIndentOfSiblingIndentedLessThanContent() {
     XCTAssertEqual(shift("- a\n - b\n", lines: 1...1), "- a\n   - b\n")

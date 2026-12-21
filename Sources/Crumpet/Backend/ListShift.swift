@@ -325,7 +325,8 @@ struct ListShift {
   // MARK: Text helpers
 
   /// `line` moved right by `shift` columns, or left by up to `-shift` columns
-  /// of leading indentation. A tab counts as `tab` columns.
+  /// of leading indentation. A tab counts as `tab` columns. A tab that spans
+  /// past `-shift` columns is replaced by spaces for the columns left over.
   private static func shifted(_ line: String, by shift: Int, tab: Int) -> String {
     if shift >= 0 { return String(repeating: " ", count: shift) + line }
     let ns = line as NSString
@@ -337,7 +338,8 @@ struct ListShift {
       removed += character == 0x09 ? tab : 1
       index += 1
     }
-    return ns.substring(from: index)
+    let leftover = String(repeating: " ", count: max(removed + shift, 0))
+    return leftover + ns.substring(from: index)
   }
 
   /// `line` with the number of its ordered marker replaced by `number`.
