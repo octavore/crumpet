@@ -83,7 +83,8 @@ extension PlatformFont {
         kCTFontSizeAttribute: size,
         kCTFontCascadeListAttribute: fallbacks,
       ] as CFDictionary)
-    return unsafeBitCast(CTFontCreateWithFontDescriptor(descriptor, size, nil), to: PlatformFont.self)
+    return unsafeBitCast(
+      CTFontCreateWithFontDescriptor(descriptor, size, nil), to: PlatformFont.self)
   }
 }
 
