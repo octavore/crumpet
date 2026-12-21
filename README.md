@@ -24,7 +24,7 @@ A native Markdown editor for SwiftUI on macOS and iOS, with live syntax highligh
 Crumpet requires macOS 15 or iOS 18 and Swift 6. Add the package to your `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/octavore/crumpet", from: "0.2.0")
+.package(url: "https://github.com/octavore/crumpet", from: "0.5.0")
 ```
 
 Then add the `Crumpet` product to your target's dependencies.
