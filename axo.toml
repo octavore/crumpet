@@ -1,4 +1,4 @@
-project_name = "Crumpet"
+project_name = "crumpet"
 
 [tasks]
 build = "swift build"
