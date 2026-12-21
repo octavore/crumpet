@@ -56,6 +56,7 @@ struct EditorView: View {
           .editorSettings(settings)
           .editorTheme(theme, customColors: customColors)
           .editorAppearance(editorAppearance)
+          .loadsURLImages()
           .padding(24)
           .frame(maxWidth: 720, alignment: .leading)
           .frame(maxWidth: .infinity)
@@ -66,6 +67,7 @@ struct EditorView: View {
         .editorSettings(settings)
         .editorTheme(theme, customColors: customColors)
         .editorAppearance(editorAppearance)
+        .loadsURLImages()
     }
   }
 
