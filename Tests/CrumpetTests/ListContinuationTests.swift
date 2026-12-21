@@ -194,6 +194,15 @@ final class ListContinuationTests: XCTestCase {
       XCTAssertEqual(pressReturn("- [ ] foo", caret: 3).text, "- [ ] \n- [ ] foo")
     }
 
+    /// Return in a fenced code block of a list item inserts a plain newline.
+    func testReturnInCodeBlockOfItemNotHandled() {
+      let text = "- item\n  ```\n  a\n  \n  ```\n"
+      let (coord, tv) = makeEditor(text, caret: 19)
+      coord.highlighter.flushPendingParse(tv.textStorage!)
+      XCTAssertFalse(coord.handleListNewline())
+      XCTAssertEqual(tv.string, text)
+    }
+
     // MARK: Typing a bullet
 
     /// Types `characters` one at a time through the text view, as the keyboard
