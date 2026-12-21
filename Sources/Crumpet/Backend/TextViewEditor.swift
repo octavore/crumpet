@@ -622,9 +622,10 @@ struct TextViewEditor: PlatformViewRepresentable {
     /// paragraph indent of that item. On an empty item with no item above it
     /// drops the marker so the list ends. Otherwise it splits
     /// the line and opens the next item with a fresh marker (the number bumped for
-    /// an ordered list). On a paragraph line of a list item it keeps the line
-    /// indent. Returns false for any other line, letting the text view insert
-    /// an ordinary newline. Returns false in a code block.
+    /// an ordered list). On a paragraph line of a list item the new line gets
+    /// the same indent. Returns false for any other line, a caret at or before
+    /// the marker, and a code block, letting the text view insert an ordinary
+    /// newline.
     func handleListNewline() -> Bool {
       guard let tv = textView, let storage = tv.optionalTextStorage else { return false }
       let str = storage.mutableString
@@ -640,9 +641,14 @@ struct TextViewEditor: PlatformViewRepresentable {
       }
       let line =
         str.substring(with: NSRange(location: para.location, length: lineLength)) as NSString
-      guard let marker = ListMarker(line: line) else {
+      // A marker without spacing, such as `2024.` or `-`, is treated as text.
+      guard let marker = ListMarker(line: line), marker.hasSpacing else {
         return continueItemParagraph(line, at: para.location, selection: sel, in: str)
       }
+
+      // A caret at or before the marker inserts a plain newline, which moves
+      // the whole item down.
+      if sel.location <= para.location + marker.range.location { return false }
 
       if !marker.hasText {
         // Enter on an empty item under another item opens a paragraph of that
@@ -662,10 +668,16 @@ struct TextViewEditor: PlatformViewRepresentable {
         return true
       }
 
+      // A selection that starts inside the marker or its checkbox is split
+      // after them, so the marker stays whole.
+      let contentStart = para.location + marker.contentStart
+      let splitStart = max(sel.location, contentStart)
+      let split = NSRange(
+        location: splitStart, length: max(NSMaxRange(sel), splitStart) - splitStart)
       let insert = "\n" + continuation(of: marker, in: line)
       replaceText(
-        insert, in: sel,
-        thenSelect: NSRange(location: sel.location + (insert as NSString).length, length: 0))
+        insert, in: split,
+        thenSelect: NSRange(location: split.location + (insert as NSString).length, length: 0))
       return true
     }
 
@@ -679,10 +691,8 @@ struct TextViewEditor: PlatformViewRepresentable {
       let text = line.substring(with: marker.range)
       let next = marker.number.map { "\($0 + 1)\(text.suffix(1))" } ?? text
       let markerEnd = NSMaxRange(marker.range)
-      var spacing = line.substring(
+      let spacing = line.substring(
         with: NSRange(location: markerEnd, length: marker.spacingEnd - markerEnd))
-      // A marker at the line end has no spacing to copy.
-      if spacing.isEmpty { spacing = " " }
       var task = ""
       if marker.contentStart > marker.spacingEnd {
         let boxEnd = marker.spacingEnd + 3

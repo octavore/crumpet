@@ -173,6 +173,27 @@ final class ListContinuationTests: XCTestCase {
       XCTAssertEqual(r.caret, 8)  // right after the new "- "
     }
 
+    /// A marker with no spacing after it is text, so Return leaves the line.
+    func testMarkerWithoutSpacingIsText() {
+      XCTAssertFalse(pressReturn("2024.").handled)
+      XCTAssertFalse(pressReturn("-").handled)
+      XCTAssertEqual(pressReturn("- a\n  -").text, "- a\n  -\n  ")
+    }
+
+    /// A caret at or before the marker leaves Return to the text view.
+    func testCaretBeforeMarkerNotHandled() {
+      XCTAssertFalse(pressReturn("- foo", caret: 0).handled)
+      XCTAssertFalse(pressReturn("  - foo", caret: 2).handled)
+    }
+
+    /// A caret inside the marker or checkbox splits the line after them.
+    func testCaretInsideMarkerSplitsAfterMarker() {
+      let r = pressReturn("- foo", caret: 1)
+      XCTAssertEqual(r.text, "- \n- foo")
+      XCTAssertEqual(r.caret, 5)
+      XCTAssertEqual(pressReturn("- [ ] foo", caret: 3).text, "- [ ] \n- [ ] foo")
+    }
+
     // MARK: Typing a bullet
 
     /// Types `characters` one at a time through the text view, as the keyboard
