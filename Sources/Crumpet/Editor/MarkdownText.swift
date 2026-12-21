@@ -35,7 +35,8 @@ public struct MarkdownText: View {
   private var darkSyntaxColors: EditorColorScheme?
   private var editorAppearance: EditorAppearance = .system
   private var imageProvider: (@Sendable (String) async -> Data?)?
-  private var loadsURLImages = false
+  /// URLs that `loadsURLImages` loads. Nil loads none.
+  private var urlImageFilter: (@Sendable (URL) -> Bool)?
   @State private var imageLoads = 0
   @Environment(\.colorScheme) private var systemAppearance
 
@@ -52,7 +53,7 @@ public struct MarkdownText: View {
       markdown: markdown,
       style: EditorStyle(settings: settings, colorScheme: colors, customFontName: customFontName),
       appearance: editorAppearance,
-      imageProvider: imageProvider ?? (loadsURLImages ? ImageStore.loadURL : nil),
+      imageProvider: imageProvider ?? urlImageFilter.map(ImageStore.urlProvider(allowing:)),
       imageLoads: $imageLoads)
   }
 
@@ -71,12 +72,36 @@ public struct MarkdownText: View {
     return copy
   }
 
-  /// Loads `http`, `https`, and `file` image destinations if `enabled`. Off
-  /// by default, because loading sends network requests to the hosts in the
+  /// Loads `https` and `file` image destinations if `enabled`. Off by
+  /// default, because loading sends network requests to the hosts in the
   /// Markdown and reads local files. Ignored if ``imageProvider(_:)`` is set.
+  ///
+  /// Requests do not send cookies or stored credentials. Responses over
+  /// 10 MB, non-image responses, and images over 50 megapixels do not load.
+  /// Only PNG, JPEG, GIF, WebP, and HEIC display.
+  ///
+  /// For Markdown you do not control, such as model output, prefer
+  /// ``loadsURLImages(allowing:)``. Any image URL sends a request when the
+  /// text renders, so a URL can carry data to its host.
   public func loadsURLImages(_ enabled: Bool = true) -> MarkdownText {
     var copy = self
-    copy.loadsURLImages = enabled
+    copy.urlImageFilter = enabled ? { @Sendable (_: URL) in true } : nil
+    return copy
+  }
+
+  /// Loads the `https` and `file` image destinations that `allows` accepts.
+  /// Redirects are followed only to `https` URLs that `allows` accepts. See
+  /// ``loadsURLImages(_:)`` for the limits.
+  ///
+  /// ```swift
+  /// MarkdownText(reply)
+  ///   .loadsURLImages(allowing: { $0.host == "images.example.com" })
+  /// ```
+  public func loadsURLImages(
+    allowing allows: @escaping @Sendable (URL) -> Bool
+  ) -> MarkdownText {
+    var copy = self
+    copy.urlImageFilter = allows
     return copy
   }
 

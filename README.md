@@ -198,7 +198,11 @@ In a tinted8 file, the palette colors fill the same variables, and a top-level `
 
 ### Images
 
-Image markdown (`![alt](destination)`) shows the picture when the markdown is hidden. By default, the editor loads no images, and every image shows as a chip. To load `http`, `https`, and `file` destinations, pass `loadsURLImages()`. This sends network requests to the hosts in the document and reads local files. To load images from your own storage, pass `imageProvider(_:)`. It receives the destination as written and returns the image bytes. Return `nil` to show a chip.
+Image markdown (`![alt](destination)`) shows the picture when the markdown is hidden. By default, the editor does not load images, and every image shows as a chip. To load `https` and `file` destinations, pass `loadsURLImages()`. This sends network requests to the hosts in the document and reads local files. To load only some URLs, pass `loadsURLImages(allowing:)` with a function that accepts or rejects each URL, including redirect targets. Use it for Markdown you do not control, such as model output, because an image URL can carry data to its host as soon as the text renders.
+
+URL loading uses an ephemeral session that does not send cookies or stored credentials and does not cache responses. A response loads only if its content type is an image and it is 10 MB or smaller. A file loads only if it is a regular file of 10 MB or smaller. These limits apply to `loadsURLImages` only. With any loader, only PNG, JPEG, GIF, WebP, and HEIC images display, images over 50 megapixels do not decode, and larger images are downscaled to 4096 pixels on the long side.
+
+To load images from your own storage, pass `imageProvider(_:)`. It receives the destination as written and returns the image bytes. Return `nil` to show a chip.
 
 ```swift
 MarkdownEditor(text: $text)
@@ -300,7 +304,7 @@ Known limits:
 
 - Table columns shrink and cell text wraps to fit the width of the view, down to a minimum column width. A table wider than that is cut off at the right edge. Cell text can be selected, and links inside cells are tappable. Copied table text has one cell per line. The tables flag does not apply.
 - `MarkdownRenderer` output in your own text view shows table cells one below the other. Only `MarkdownText` lays them out in columns.
-- Images alone on a line display their picture once it loads, and show as Markdown source until then or if loading fails. Images inside other text always show as source. `MarkdownText` takes `imageProvider(_:)` like the editor does. `MarkdownRenderer` does not load images.
+- Images alone on a line display their picture once it loads, and show as Markdown source until then or if loading fails. Images inside other text always show as source. `MarkdownText` takes `imageProvider(_:)` and `loadsURLImages` like the editor does. `MarkdownRenderer` does not load images.
 - Reference links (`[text][ref]`) show their text but are not tappable. Inline links and autolinks are.
 - The `.disc` list bullet is drawn at body size, so it looks smaller than in the editor.
 - While a reply streams, a bare ```` ``` ```` shows as text until the info string or the first code line arrives.
@@ -323,11 +327,11 @@ A read-only SwiftUI `View` that displays a Markdown `String`.
 init(_ markdown: String)
 ```
 
-It has the modifiers of `MarkdownEditor` that affect typography and color: `.editorSettings(_:)`, `.editorFont(_:)`, `.editorCustomFont(_:)`, `.editorFontSize(_:)`, `.editorTitleRatio(_:)`, `.editorCodeRatio(_:)`, `.editorLineHeight(_:)`, the three `.editorColorScheme` forms, `.editorTheme(_:customColors:)`, and `.editorAppearance(_:)`. Options that only affect editing have no effect and no modifier.
+It has the modifiers of `MarkdownEditor` that affect typography and color: `.editorSettings(_:)`, `.editorFont(_:)`, `.editorCustomFont(_:)`, `.editorFontSize(_:)`, `.editorTitleRatio(_:)`, `.editorCodeRatio(_:)`, `.editorLineHeight(_:)`, the three `.editorColorScheme` forms, `.editorTheme(_:customColors:)`, and `.editorAppearance(_:)`. It also has the image modifiers `.imageProvider(_:)`, `.loadsURLImages(_:)`, and `.loadsURLImages(allowing:)`. Options that only affect editing do not have modifiers.
 
 ### `MarkdownRenderer`
 
-Renders Markdown to an `NSAttributedString` with no text view. It must be used on the main actor.
+Renders Markdown to an `NSAttributedString` without a text view. It must be used on the main actor.
 
 ```swift
 init(
@@ -372,14 +376,15 @@ Each modifier returns a new `MarkdownEditor`, so apply them directly to the edit
 | `.editorTopContentInset(_: CGFloat)`                             | Starts the document below an overlaying bar of this height while still scrolling under it.                                                                    | `0`                             |
 | `.onScroll(_: (CGFloat) -> Void)`                                | Called with the vertical scroll offset whenever the document scrolls. The offset is 0 at the top and ignores the top inset.                                   | none                            |
 | `.onScrollVelocity(_: (CGFloat) -> Void)`                        | Called with the vertical scroll velocity in points per second when a drag ends. Positive toward the end of the document, negative toward the start. iOS only. | none                            |
-| `.onPasteImage(_: (PastedImage) -> String?)`                     | Called when the user pastes an image. The returned Markdown is inserted at the caret, and `nil` pastes nothing.                                               | drops the image                 |
+| `.onPasteImage(_: (PastedImage) -> String?)`                     | Called when the user pastes an image. The returned Markdown is inserted at the caret, and `nil` ignores the paste.                                            | drops the image                 |
 | `.imageProvider(_: (String) async -> Data?)`                     | Loads the picture for an image's destination. Return `nil` to show a chip.                                                                                    | none                            |
-| `.loadsURLImages(_: Bool)`                                       | Loads `http`, `https`, and `file` image destinations. Ignored if `imageProvider(_:)` is set.                                                                  | `false`                         |
+| `.loadsURLImages(_: Bool)`                                       | Loads `https` and `file` image destinations. Ignored if `imageProvider(_:)` is set.                                                                           | `false`                         |
+| `.loadsURLImages(allowing:)`                                     | Loads the `https` and `file` image destinations the function accepts, and follows redirects only to accepted `https` URLs.                                    | none                            |
 | `.commands(_: EditorCommands)`                                   | Routes formatting commands into this editor. Pass the same instance for the editor's lifetime.                                                                | none                            |
 | `.editorSettings(_: EditorSettings)`                             | Applies every option in the bundle, equivalent to calling each matching modifier.                                                                             | none                            |
 | `.editorSettingsChannel(_: EditorSettingsChannel)`               | Subscribes the editor to live settings updates.                                                                                                               | none                            |
 
-The list bullet style and the list indent have no modifier of their own. Set them with `.editorSettings(_:)`.
+The list bullet style and the list indent do not have their own modifiers. Set them with `.editorSettings(_:)`.
 
 ### `EditorSettings`
 

@@ -45,7 +45,8 @@ public struct MarkdownEditor: View {
   private var onScrollVelocity: ((CGFloat) -> Void)?
   private var onPasteImage: ((PastedImage) -> String?)?
   private var imageProvider: (@Sendable (String) async -> Data?)?
-  private var loadsURLImages = false
+  /// URLs that `loadsURLImages` loads. Nil loads none.
+  private var urlImageFilter: (@Sendable (URL) -> Bool)?
   private var topContentInset: CGFloat = 0
   private var maxTextWidth: CGFloat = Typography.defaultMaxTextWidth
   private var horizontalPadding: CGFloat = Typography.defaultHorizontalPadding
@@ -79,7 +80,7 @@ public struct MarkdownEditor: View {
     editor.onScroll = onScroll
     editor.onScrollVelocity = onScrollVelocity
     editor.onPasteImage = onPasteImage
-    editor.imageProvider = imageProvider ?? (loadsURLImages ? ImageStore.loadURL : nil)
+    editor.imageProvider = imageProvider ?? urlImageFilter.map(ImageStore.urlProvider(allowing:))
     editor.topContentInset = topContentInset
     editor.maxTextWidth = maxTextWidth
     editor.horizontalPadding = horizontalPadding
@@ -312,13 +313,34 @@ public struct MarkdownEditor: View {
     return copy
   }
 
-  /// Loads `http`, `https`, and `file` image destinations if `enabled`. Any
-  /// other destination, including a relative path, shows as a chip. Off by
-  /// default, because loading sends network requests to the hosts in the
-  /// document and reads local files. Ignored if ``imageProvider(_:)`` is set.
+  /// Loads `https` and `file` image destinations if `enabled`. Any other
+  /// destination, including an `http` URL or a relative path, shows as a chip.
+  /// Off by default, because loading sends network requests to the hosts in
+  /// the document and reads local files. Ignored if ``imageProvider(_:)`` is
+  /// set.
+  ///
+  /// Requests do not send cookies or stored credentials. Responses over
+  /// 10 MB, non-image responses, and images over 50 megapixels do not load.
+  /// Only PNG, JPEG, GIF, WebP, and HEIC display.
   public func loadsURLImages(_ enabled: Bool = true) -> MarkdownEditor {
     var copy = self
-    copy.loadsURLImages = enabled
+    copy.urlImageFilter = enabled ? { @Sendable (_: URL) in true } : nil
+    return copy
+  }
+
+  /// Loads the `https` and `file` image destinations that `allows` accepts.
+  /// Redirects are followed only to `https` URLs that `allows` accepts. See
+  /// ``loadsURLImages(_:)`` for the limits.
+  ///
+  /// ```swift
+  /// MarkdownEditor(text: $text)
+  ///   .loadsURLImages(allowing: { $0.host == "images.example.com" })
+  /// ```
+  public func loadsURLImages(
+    allowing allows: @escaping @Sendable (URL) -> Bool
+  ) -> MarkdownEditor {
+    var copy = self
+    copy.urlImageFilter = allows
     return copy
   }
 

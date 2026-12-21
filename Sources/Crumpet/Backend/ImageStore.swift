@@ -57,37 +57,37 @@ final class ImageStore: @unchecked Sendable {
     return CGSize(width: width, height: (size.height * width / size.width).rounded())
   }
 
-  /// Load `http`, `https`, and `file` URLs. Any other destination, including
-  /// a relative path, loads nothing. Used if URL image loading is enabled and
-  /// the host supplies no provider.
-  static func loadURL(_ source: String) async -> Data? {
-    guard let url = URL(string: source), let scheme = url.scheme?.lowercased() else { return nil }
-    switch scheme {
-    case "http", "https":
-      return try? await URLSession.shared.data(from: url).0
-    case "file":
-      return try? Data(contentsOf: url)
-    default:
-      return nil
-    }
+  /// Provider for `loadsURLImages`. Loads `https` and `file` URLs that
+  /// `allows` accepts. Other destinations, including relative paths, do not
+  /// load.
+  static func urlProvider(allowing allows: @escaping @Sendable (URL) -> Bool) -> Provider {
+    let loader = ImageLoader(allows: allows)
+    return { await loader.load($0) }
   }
 
+  /// Loads and decodes off the main thread. See ``ImageDecoder`` for the
+  /// formats and size limits.
   private func load(_ source: String, with provider: @escaping Provider) {
-    Task {
-      let data = await provider(source)
-      await MainActor.run { self.finish(source, data: data) }
+    Task.detached {
+      let bitmap = await provider(source).flatMap(ImageDecoder.decode)
+      await MainActor.run { self.finish(source, bitmap: bitmap) }
     }
   }
 
   @MainActor
-  private func finish(_ source: String, data: Data?) {
+  private func finish(_ source: String, bitmap: CGImage?) {
     loading.remove(source)
-    guard let data, let image = PlatformImage(data: data) else {
+    guard let bitmap else {
       failures[source] = Date()
       return
     }
     failures[source] = nil
-    images[source] = image
+    #if canImport(UIKit)
+      images[source] = UIImage(cgImage: bitmap)
+    #elseif canImport(AppKit)
+      images[source] = NSImage(
+        cgImage: bitmap, size: CGSize(width: bitmap.width, height: bitmap.height))
+    #endif
     onLoad?(source)
   }
 }
