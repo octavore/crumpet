@@ -78,7 +78,7 @@ struct SettingsScreen: View {
 }
 ```
 
-`EditorSettingsForm` renders bare rows, not a container, so it inherits the chrome of whatever `Form`, `List`, or `Section` you place it in. The example app's `SettingsView` uses it directly. Put `EditorSettingsRestoreButtons` in its own `Section` to add Restore Defaults and Undo Restore buttons.
+`EditorSettingsForm` renders bare rows, not a container, so it inherits the chrome of whatever `Form`, `List`, or `Section` you place it in. The `SettingsView` of the example app uses it directly. Put `EditorSettingsRestoreButtons` in its own `Section` to add Restore Defaults and Undo Restore buttons.
 
 ### Live updates while updating settings
 
@@ -154,7 +154,7 @@ Fenced code blocks highlight a minimal set of languages:
 | Bash     | `bash`, `sh`, `shell`, `zsh`, `console` |
 | TOML     | `toml`                                  |
 
-Blocks with no language or an unsupported one use the scheme's `code` color, as do blocks over 30,000 characters.
+Blocks without a language or with an unsupported one use the scheme `code` color, as do blocks over 30,000 characters.
 
 Syntax highlighting colors come from `EditorColorScheme.syntax`, and fall back to the `fallback` or `code` color if a scope color is not set.
 
@@ -211,7 +211,7 @@ MarkdownEditor(text: $text)
   }
 ```
 
-To handle pasted images, pass `onPasteImage(_:)` which receives a `PastedImage`. The string it returns goes into the document at the caret. If it returns `nil`, nothing happens. Without the modifier, the editor drops pasted images.
+To handle pasted images, pass `onPasteImage(_:)` which receives a `PastedImage`. The string it returns goes into the document at the caret. If it returns `nil`, the editor ignores the paste. Without the modifier, the editor drops pasted images.
 
 ```swift
 MarkdownEditor(text: $text)
@@ -223,7 +223,7 @@ MarkdownEditor(text: $text)
 
 ### Custom fonts
 
-To use a font that ships with your app, register it with Core Text, then pass its PostScript name to `editorCustomFont(_:)`. The font replaces the typeface everywhere, including code spans, code blocks, and tables. Bold and italic runs use the same font when it has no such variant. `EditorSettings` does not store the custom font, so store the name in your own setting.
+To use a font that ships with your app, register it with Core Text, then pass its PostScript name to `editorCustomFont(_:)`. The font replaces the typeface everywhere, including code spans, code blocks, and tables. Bold and italic runs use the same font when it does not have that variant. `EditorSettings` does not store the custom font, so store the name in your own setting.
 
 ```swift
 CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
@@ -260,7 +260,7 @@ struct EditorScreen: View {
 
 ### Document outline
 
-`EditorCommands.outline` lists the headings of the attached editor's current text. Send `.scrollToHeading(_:)` to move the caret to one of them:
+`EditorCommands.outline` lists the headings in the current text of the attached editor. Send `.scrollToHeading(_:)` to move the caret to one of them:
 
 ```swift
 struct OutlineMenu: View {
@@ -296,7 +296,7 @@ struct MessageRow: View {
 }
 ```
 
-The text is selectable and does not scroll. The view wraps to the width it is offered, takes the height of its content, and draws no background or padding. Re-rendering with a longer string, as in a streamed reply, parses the whole string each time. About 7,000 characters take about 45 ms in a debug build.
+The text is selectable and does not scroll. The view wraps to the width it is offered, takes the height of its content, and does not draw a background or add padding.
 
 Syntax characters are removed from the displayed text, so character offsets differ from the source. Links are tappable. Fence lines of code blocks are removed.
 
@@ -422,11 +422,18 @@ init(
 | `listBullet`         | `ListBulletStyle`  | none                           |             |
 | `listIndent`         | `Int`              | none                           | 1 to 8      |
 
-`listIndent` is the number of spaces added to a list item's indentation when Tab is pressed. Shift-Tab removes up to that many leading spaces, or one leading tab. The form ranges limit only `EditorSettingsForm`'s controls. The editor accepts values outside them.
+`listIndent` is the number of spaces that Tab adds to the indentation of a list item. Shift-Tab removes up to that many leading spaces, or one leading tab. The form ranges limit only the `EditorSettingsForm` controls. The editor accepts values outside them.
 
 ### `EditorSettingsForm`
 
-A `View` of bare rows for editing an `EditorSettings`: a font picker; sliders for text size, line height, title size, code size, max width, and horizontal and vertical padding; a marker-reveal picker; a tables toggle; a list-bullet picker; and a list-indent stepper.
+A `View` of bare rows for editing an `EditorSettings`. It contains these rows:
+
+- A font picker.
+- Sliders for text size, line height, title size, code size, max width, and horizontal and vertical padding.
+- A marker-reveal picker.
+- A tables toggle.
+- A list-bullet picker.
+- A list-indent stepper.
 
 ```swift
 init(settings: Binding<EditorSettings>)
@@ -434,7 +441,7 @@ init(settings: Binding<EditorSettings>)
 
 ### `EditorSettingsRestoreButtons`
 
-A `View` with Restore Defaults and Undo Restore buttons for an `EditorSettings`. Undo Restore puts back the settings from before the last restore, and is available only while the settings still equal the defaults. It is separate from `EditorSettingsForm` so it can sit outside the `Form`.
+A `View` with Restore Defaults and Undo Restore buttons for an `EditorSettings`. Undo Restore puts back the settings from before the last restore, and is available only while the settings still equal the defaults. It is separate from `EditorSettingsForm` so it can be placed outside the `Form`.
 
 ```swift
 init(settings: Binding<EditorSettings>)
@@ -446,12 +453,12 @@ A `@MainActor` class that applies settings to every attached editor synchronousl
 
 | Member                             | Description                                                                             |
 | ---------------------------------- | --------------------------------------------------------------------------------------- |
-| `init()`                           | Creates a channel with no editors attached.                                             |
+| `init()`                           | Creates a channel without attached editors.                                             |
 | `send(_ settings: EditorSettings)` | Restyles every attached editor before returning. Sending an unchanged value is a no-op. |
 
 ### `EditorTheme`
 
-An enum that controls the editor's colors. It conforms to `RawRepresentable` with a `String` raw value, so it works with `@AppStorage`. The raw value is `""` for `.system`, `"custom"` for `.custom`, and the family's raw value for a preset.
+An enum that controls the editor colors. It conforms to `RawRepresentable` with a `String` raw value, so it works with `@AppStorage`. The raw value is `""` for `.system`, `"custom"` for `.custom`, and the raw value of the family for a preset.
 
 | Case                                    | Colors                                                       |
 | --------------------------------------- | ------------------------------------------------------------ |
@@ -466,7 +473,7 @@ An enum that controls the editor's colors. It conforms to `RawRepresentable` wit
 
 ### `EditorCustomColors`
 
-A struct of hex color strings, `RawRepresentable` as JSON for `@AppStorage`. A `nil` or unparseable color falls back to the construct's default.
+A struct of hex color strings, `RawRepresentable` as JSON for `@AppStorage`. A `nil` or unparseable color falls back to the default for the construct.
 
 | Member                                                                          | Description                                                                                                    |
 | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -488,7 +495,7 @@ init(
   customColors: Binding<EditorCustomColors>)
 ```
 
-The second initializer adds a Custom theme. While Custom is selected, the form shows a Base menu that copies a preset's colors, a color picker for each construct, and a Reset button. Like `EditorSettingsForm`, it renders bare rows, so it inherits the chrome of the `Form`, `List`, or `Section` around it. On macOS, the card and preview row spans the full width in a `.formStyle(.grouped)` form.
+The second initializer adds a Custom theme. While Custom is selected, the form shows a Base menu that copies the colors of a preset, a color picker for each construct, and a Reset button. Like `EditorSettingsForm`, it renders bare rows, so it inherits the chrome of the `Form`, `List`, or `Section` around it. On macOS, the card and preview row spans the full width in a `.formStyle(.grouped)` form.
 
 ### `EditorColorScheme`
 
@@ -547,7 +554,7 @@ Each color left `nil` takes the value of `fallback`.
 
 ### `EditorColorPreset`
 
-A `String`-backed enum of built-in schemes from [Tinted Theming](https://github.com/tinted-theming/schemes), with `CaseIterable`, `Identifiable`, and `Sendable` conformance and a `displayName`. The cases are `defaultDark`, `defaultLight`, `solarizedDark`, `solarizedLight`, `gruvboxDark`, `gruvboxLight`, `dracula`, `nord`, and `nordLight`. Build a scheme from one with `EditorColorScheme(_:)`. The scheme files are embedded in the library, so the package has no resource bundle. See [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) for their licenses.
+A `String`-backed enum of built-in schemes from [Tinted Theming](https://github.com/tinted-theming/schemes), with `CaseIterable`, `Identifiable`, and `Sendable` conformance and a `displayName`. The cases are `defaultDark`, `defaultLight`, `solarizedDark`, `solarizedLight`, `gruvboxDark`, `gruvboxLight`, `dracula`, `nord`, and `nordLight`. Build a scheme from one with `EditorColorScheme(_:)`. The scheme files are embedded in the library, so the package does not need a resource bundle. See [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) for their licenses.
 
 `EditorColorPreset.Family` pairs a light and a dark preset:
 
@@ -587,17 +594,17 @@ A `Sendable`, `Equatable` struct passed to the `onPasteImage(_:)` closure.
 
 `EditorCommands` is a `@MainActor` class that sends formatting and selection actions to the editor it is attached to, and reads its outline.
 
-| Member                           | Description                                                                        |
-| -------------------------------- | ---------------------------------------------------------------------------------- |
-| `init()`                         | Creates a bridge with no editor attached.                                          |
-| `send(_ command: EditorCommand)` | Applies the command to the attached editor. Does nothing if no editor is attached. |
-| `outline`                        | `[OutlineItem]` for the attached editor's current text. Empty if none is attached. |
+| Member                           | Description                                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `init()`                         | Creates a bridge that is not attached to an editor.                                              |
+| `send(_ command: EditorCommand)` | Applies the command to the attached editor. Ignored if an editor is not attached.                |
+| `outline`                        | `[OutlineItem]` for the current text of the attached editor. Empty if an editor is not attached. |
 
 If several editors share one instance, commands go to the editor created most recently.
 
 | `EditorCommand` case            | Effect                                                                                                                                                                                     |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `.toggleBold`                   | With no selection, inserts `****` and places the caret in the middle. Otherwise removes `**` around the selection or adds it.                                                              |
+| `.toggleBold`                   | If the selection is empty, inserts `****` and places the caret in the middle. Otherwise removes `**` around the selection or adds it.                                                      |
 | `.toggleItalic`                 | The same as `.toggleBold`, with `*`.                                                                                                                                                       |
 | `.setBlockStyle(TextStyle)`     | Replaces the `#` or `##` prefix of the paragraph at the start of the selection with the style's prefix.                                                                                    |
 | `.insertText(String)`           | Inserts the Markdown text at the caret, replacing the selection, and leaves the caret after it.                                                                                            |
@@ -652,11 +659,11 @@ Bullet styles change only the drawn glyph. The Markdown source retains the typed
 | `.heading`  | `##`            | Semibold | Base × 22 / 17     | `2`           |
 | `.body`     | none            | Regular  | Base               | `0`           |
 
-`shortcutKey` is a suggested `KeyEquivalent`. The editor installs no shortcuts, so pair it with your own modifiers.
+`shortcutKey` is a suggested `KeyEquivalent`. The editor does not install shortcuts, so pair it with your own modifiers.
 
 ### `Typography`
 
-A namespace of defaults, form ranges, and `UserDefaults` keys. Each editor reads the keys when it is created to seed its first render, and its modifiers take over once they apply. `MarkdownText` and `MarkdownRenderer` do not read the keys.
+A namespace of defaults, form ranges, and `UserDefaults` keys. Each editor reads the keys when it is created to seed its first render, and its modifiers replace those values after they apply. `MarkdownText` and `MarkdownRenderer` do not read the keys.
 
 | Option             | Default                     | Range                    | `UserDefaults` key                                         |
 | ------------------ | --------------------------- | ------------------------ | ---------------------------------------------------------- |
@@ -682,17 +689,17 @@ A namespace of defaults, form ranges, and `UserDefaults` keys. Each editor reads
 
 ## Example app
 
-The [`Example/`](Example) directory is a standalone Swift package that imports `Crumpet` as a dependency, the same way a real app would (see [`Example/Package.swift`](Example/Package.swift)). It contains an editor and a settings screen with a General tab (`EditorSettingsForm`) and a Theme tab (`EditorThemeForm`: theme cards, a preview, and custom color pickers). It stores settings in `@AppStorage`, holds the document in memory only, and does not make network requests.
+The [`Example/`](Example) directory is a standalone Swift package that imports `Crumpet` as a dependency, the same way a real app would (see [`Example/Package.swift`](Example/Package.swift)). It contains an editor with a Preview toggle that shows `MarkdownText`, and a settings screen. The General tab of the settings screen shows `EditorSettingsForm`. The Theme tab shows `EditorThemeForm` with theme cards, a preview, and custom color pickers. The app stores settings in `@AppStorage` and holds the document in memory only. It loads `https` and `file` images with `loadsURLImages()`.
 
 Build and run it from the `Example/` directory:
 
 ```sh
 cd Example
 swift build              # compile the app against the library
-strudel build            # macOS app bundle
-strudel run              # run macOS app bundle
-strudel run --sim        # iOS Simulator
-strudel run --device     # connected device
+crumble build            # macOS app bundle
+crumble run              # run macOS app bundle
+crumble run --sim        # iOS Simulator
+crumble run --device     # connected device
 ```
 
 ## Development
