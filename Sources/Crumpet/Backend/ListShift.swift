@@ -45,9 +45,11 @@ struct ListLevels {
     }
   }
 
-  /// Innermost item whose marker is at or left of `column`.
+  /// Item that a marker at `column` is a sibling of. That is the outermost
+  /// item whose content column is right of `column`. If no such item exists,
+  /// it is the innermost item, which is the parent of the marker.
   func item(indentedAt column: Int) -> Level? {
-    levels.last { $0.indent <= column }
+    levels.first { $0.content > column } ?? levels.last
   }
 
   /// Whether some item has its text at or left of `column`.
@@ -290,13 +292,19 @@ struct ListShift {
     if outdent {
       // The item moves to the indent of its parent, which makes it the
       // parent's sibling. Without a parent it moves one step left.
-      let parent = levels.last { $0.indent < item.indent }
+      let parent = levels.last { $0.content <= item.indent }
       return (-(parent.map { item.indent - $0.indent } ?? step), nil)
     }
-    guard let previous = levels.last, item.indent <= previous.indent else { return (0, nil) }
-    if let sibling = levels.first(where: { $0.indent > item.indent }) {
+    // The first item whose content column is right of the marker is the
+    // sibling of the item. Without one, the item is already deeper than the
+    // item above.
+    guard let previous = levels.last,
+      let sibling = levels.firstIndex(where: { $0.content > item.indent })
+    else { return (0, nil) }
+    if sibling + 1 < levels.count {
       // The item moves to the next deeper level and continues its numbering.
-      return (sibling.indent - item.indent, sibling.number.map { $0 + 1 })
+      let deeper = levels[sibling + 1]
+      return (deeper.indent - item.indent, deeper.number.map { $0 + 1 })
     }
     // The item becomes a child of the item above. It must reach the parent's
     // content column, or it is not nested in Markdown. An ordered child

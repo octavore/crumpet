@@ -37,7 +37,7 @@ final class ListShiftTests: XCTestCase {
 
   func testIndentContinuesNumberingOfDeeperLevel() {
     XCTAssertEqual(
-      shift("1. a\n  1. b\n2. c\n", lines: 2...2), "1. a\n  1. b\n  2. c\n")
+      shift("1. a\n   1. b\n2. c\n", lines: 2...2), "1. a\n   1. b\n   2. c\n")
   }
 
   func testIndentRenumbersOrderedChild() {
@@ -58,6 +58,11 @@ final class ListShiftTests: XCTestCase {
     XCTAssertEqual(
       shift("- a\n      text\n", lines: 1...1, outdent: true), "- a\n  text\n")
     XCTAssertEqual(shift("- a\n  text\n", lines: 1...1, outdent: true), "- a\ntext\n")
+  }
+
+  /// A marker left of the content column of the item above is its sibling.
+  func testIndentOfSiblingIndentedLessThanContent() {
+    XCTAssertEqual(shift("- a\n - b\n", lines: 1...1), "- a\n   - b\n")
   }
 
   func testFenceMovesAsUnit() {
