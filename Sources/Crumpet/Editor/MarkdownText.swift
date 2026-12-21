@@ -19,8 +19,8 @@ import SwiftUI
 /// Syntax characters are removed from the displayed text, and links are
 /// tappable. See ``MarkdownRenderer`` for the details. Images that are alone on
 /// their line display their picture once it loads, and show as Markdown source
-/// until then. Tables are drawn as images that fit the view's width, and their
-/// text cannot be selected.
+/// until then. Table cells are laid out in columns that shrink to fit the
+/// view's width, and their text can be selected.
 ///
 /// Re-rendering as text grows, as in a streamed reply, parses the whole string
 /// each time.

@@ -109,33 +109,100 @@ final class MarkdownRendererTests: XCTestCase {
     XCTAssertEqual(render(image).string, image)
   }
 
-  func testTableBecomesAttachment() {
-    let output = render(
-      "before\n\n| a | **b** |\n| - | --: |\n| 1 | 2 |\n\nafter")
-    XCTAssertEqual(output.string, "before\n\n\u{FFFC}\n\nafter")
-    let attachment = output.attribute(.attachment, at: 8, effectiveRange: nil) as? TableAttachment
-    XCTAssertNotNil(attachment)
+  /// Layout manager of `string` laid out `width` wide in the `MarkdownText`
+  /// stack.
+  private func layOut(_ string: NSAttributedString, width: CGFloat) -> NSLayoutManager {
+    let storage = NSTextStorage(attributedString: string)
+    let manager = TableTextLayoutManager()
+    storage.addLayoutManager(manager)
+    let container = TableTextContainer(size: CGSize(width: width, height: 1e7))
+    container.lineFragmentPadding = 0
+    manager.addTextContainer(container)
+    manager.ensureLayout(for: container)
+    // A text storage retains its layout managers, not the reverse.
+    storages.append(storage)
+    return manager
+  }
 
-    let line = CGRect(x: 0, y: 0, width: 400, height: 20)
-    let bounds = attachment?.attachmentBounds(
-      for: nil, proposedLineFragment: line, glyphPosition: .zero, characterIndex: 8)
-    XCTAssertGreaterThan(bounds?.height ?? 0, 60)
-    XCTAssertLessThanOrEqual(bounds?.width ?? 1000, 400)
-    let image = attachment?.image(
-      forBounds: bounds ?? .zero, textContainer: nil, characterIndex: 8)
-    XCTAssertEqual(image?.size, bounds?.size)
+  /// Text storages of `layOut(_:width:)`, kept alive for the test.
+  private var storages: [NSTextStorage] = []
+
+  private func lineRect(_ manager: NSLayoutManager, at location: Int) -> CGRect {
+    manager.lineFragmentRect(
+      forGlyphAt: manager.glyphIndexForCharacter(at: location), effectiveRange: nil)
+  }
+
+  func testTableBecomesCellText() {
+    let output = render("intro\n\n| a | **b** |\n| - | --: |\n| 1 | [2](https://x.y) |\n\noutro")
+    XCTAssertEqual(output.string, "intro\n\na\nb\n1\n2\n\noutro")
+    XCTAssertTrue(font(output, at: location(of: "b", in: output)).traits.contains(.boldTrait))
+    let two = location(of: "2", in: output)
+    let paragraph = output.attribute(.paragraphStyle, at: two, effectiveRange: nil)
+    XCTAssertEqual((paragraph as? NSParagraphStyle)?.alignment, .right)
+    XCTAssertNotNil(output.attribute(.link, at: two, effectiveRange: nil))
+    XCTAssertNil(
+      output.attribute(.tableTextCell, at: location(of: "outro", in: output), effectiveRange: nil))
+  }
+
+  func testTableCellsLayOutInColumns() {
+    let output = render("intro\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\noutro")
+    let manager = layOut(output, width: 400)
+    let a = lineRect(manager, at: location(of: "a", in: output))
+    let b = lineRect(manager, at: location(of: "b", in: output))
+    let one = lineRect(manager, at: location(of: "1", in: output))
+    let two = lineRect(manager, at: location(of: "2", in: output))
+    let after = lineRect(manager, at: location(of: "outro", in: output))
+
+    XCTAssertEqual(a.minY, b.minY)
+    XCTAssertGreaterThanOrEqual(b.minX, a.maxX)
+    XCTAssertEqual(one.minY, two.minY)
+    XCTAssertGreaterThan(one.minY, a.maxY)
+    XCTAssertEqual(one.minX, a.minX)
+    XCTAssertGreaterThan(after.minY, two.maxY + TableGeometry.verticalInset)
+    XCTAssertEqual(after.minX, 0)
+
+    let container = manager.textContainers[0]
+    let glyphs = manager.glyphRange(forBoundingRect: two, in: container)
+    XCTAssertTrue(
+      NSLocationInRange(manager.glyphIndexForCharacter(at: location(of: "2", in: output)), glyphs))
+    let hit = manager.characterIndex(
+      for: CGPoint(x: two.minX + 1, y: two.midY), in: container,
+      fractionOfDistanceBetweenInsertionPoints: nil)
+    XCTAssertEqual(hit, location(of: "2", in: output))
+  }
+
+  func testTableAtEndCountsInUsedHeight() {
+    let output = render("| a |\n| - |\n| 1 |\n| 2 |")
+    XCTAssertEqual(output.string, "a\n1\n2")
+    let manager = layOut(output, width: 300)
+    let last = lineRect(manager, at: location(of: "2", in: output))
+    let used = manager.usedRect(for: manager.textContainers[0])
+    XCTAssertGreaterThanOrEqual(
+      used.maxY,
+      last.maxY + TableGeometry.verticalInset + TableGeometry.border + TableGeometry.margin - 1)
+  }
+
+  func testWrappedCellPushesNextRowDown() {
+    let long = Array(repeating: "word", count: 40).joined(separator: " ")
+    let output = render("| a | b |\n| - | - |\n| \(long) | x |\n| 3 | 4 |")
+    let manager = layOut(output, width: 300)
+    let x = lineRect(manager, at: location(of: "x", in: output))
+    let lastWord = lineRect(manager, at: location(of: "x", in: output) - 2)
+    let three = lineRect(manager, at: location(of: "3", in: output))
+    XCTAssertGreaterThan(lastWord.minY, x.minY)
+    XCTAssertGreaterThan(three.minY, lastWord.maxY)
   }
 
   func testWideTableShrinksToTheLineWidth() {
-    let cells = (0..<8).map { "column number \($0) with long text" }
+    let cells = (0..<4).map { "column number \($0) with long text" }
     let row = "| " + cells.joined(separator: " | ") + " |"
-    let delimiter = "|" + String(repeating: " - |", count: 8)
+    let delimiter = "|" + String(repeating: " - |", count: 4)
     let output = render([row, delimiter, row].joined(separator: "\n"))
-    let attachment = output.attribute(.attachment, at: 0, effectiveRange: nil) as? TableAttachment
-    let line = CGRect(x: 0, y: 0, width: 300, height: 20)
-    let bounds = attachment?.attachmentBounds(
-      for: nil, proposedLineFragment: line, glyphPosition: .zero, characterIndex: 0)
-    XCTAssertLessThanOrEqual(bounds?.width ?? 1000, 300)
+    let manager = layOut(output, width: 300)
+    let text = output.string as NSString
+    for index in 0..<text.length {
+      XCTAssertLessThanOrEqual(lineRect(manager, at: index).maxX, 300)
+    }
   }
 
   func testBlockImageBecomesAttachmentOnceLoaded() async {

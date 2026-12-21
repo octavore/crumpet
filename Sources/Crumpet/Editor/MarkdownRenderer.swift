@@ -28,10 +28,10 @@ import SwiftUI
 /// Unordered list bullets show as the glyph of ``EditorSettings/listBullet``.
 /// Links carry the `link` attribute, so a text view makes them tappable.
 ///
-/// Each table is one attachment character that draws the table as an image.
-/// The image takes the width of its line, and columns shrink to fit. Table
-/// text cannot be selected. Images show as their Markdown source in
-/// this renderer. ``MarkdownText`` loads the pictures of images that are alone
+/// Each table becomes its cell text, one paragraph per cell, header row
+/// first. ``MarkdownText`` places the cells in columns and draws the grid. A
+/// plain text view shows the cells one below the other. Images show as their
+/// Markdown source in this renderer. ``MarkdownText`` loads the pictures of images that are alone
 /// on their line.
 @MainActor
 public final class MarkdownRenderer {
@@ -78,7 +78,7 @@ public final class MarkdownRenderer {
     let storage = NSTextStorage(string: markdown)
     highlighter.highlight(storage)
     let result = NSMutableAttributedString(attributedString: storage)
-    attachTables(in: result)
+    layOutTables(in: result)
     attachImages(in: result)
     tagLinks(in: result)
     substituteBullets(in: result)
@@ -92,29 +92,72 @@ public final class MarkdownRenderer {
 
   // MARK: Read-only output
 
-  /// Replaces each table with an attachment that draws it.
-  private func attachTables(in string: NSMutableAttributedString) {
+  /// Replaces each table with its cell text, one paragraph per cell, header
+  /// row first. The line break after the table ends the last cell.
+  private func layOutTables(in string: NSMutableAttributedString) {
     var tables: [(range: NSRange, model: TableModel)] = []
     string.enumerateAttribute(.tableModel, in: fullRange(of: string)) { value, range, _ in
       if let model = value as? TableModel { tables.append((range, model)) }
     }
-    let dark = appearance.override.map { $0 == .dark }
+    let style = highlighter.style
     for (range, model) in tables.reversed() {
-      var attributes = string.attributes(at: range.location, effectiveRange: nil)
-      attributes[.markdownMarker] = nil
-      attributes[.tableModel] = nil
-      attributes[.blockBase] = nil
-      let paragraph = NSMutableParagraphStyle()
-      if let existing = attributes[.paragraphStyle] as? NSParagraphStyle {
-        paragraph.setParagraphStyle(existing)
+      let paragraph = (string.string as NSString).paragraphRange(
+        for: NSRange(location: NSMaxRange(range), length: 0))
+      let replaced = NSRange(
+        location: range.location,
+        length: max(NSMaxRange(range), NSMaxRange(paragraph)) - range.location)
+      let endsWithBreak = NSMaxRange(replaced) > NSMaxRange(range)
+
+      var cells: [[NSAttributedString]] = []
+      for row in model.rows.indices {
+        cells.append(
+          (0..<model.columnCount).map { column in
+            cellText(
+              model.text(row: row, column: column), isHeader: row == 0,
+              alignment: model.alignments[column])
+          })
       }
-      paragraph.lineHeightMultiple = 1
-      attributes[.paragraphStyle] = paragraph
-      let attachment = NSMutableAttributedString(
-        attachment: TableAttachment(model: model, style: highlighter.style, dark: dark))
-      attachment.addAttributes(attributes, range: NSRange(location: 0, length: attachment.length))
-      string.replaceCharacters(in: range, with: attachment)
+      let emptySamples = model.rows.indices.map { row in
+        NSAttributedString(
+          string: "X",
+          attributes: TableCellStyle.attributes(style: style, isHeader: row == 0, alignment: .none))
+      }
+      let table = TableTextLayout(cells: cells, emptySamples: emptySamples)
+
+      let output = NSMutableAttributedString()
+      for (row, texts) in cells.enumerated() {
+        for (column, text) in texts.enumerated() {
+          let cell = NSMutableAttributedString(attributedString: text)
+          let isLast = row == cells.count - 1 && column == texts.count - 1
+          if !isLast || endsWithBreak {
+            cell.append(
+              NSAttributedString(
+                string: "\n",
+                attributes: TableCellStyle.attributes(
+                  style: style, isHeader: row == 0, alignment: model.alignments[column])))
+          }
+          cell.addAttribute(
+            .tableTextCell, value: TableTextCell(table: table, row: row, column: column),
+            range: NSRange(location: 0, length: cell.length))
+          output.append(cell)
+        }
+      }
+      string.replaceCharacters(in: replaced, with: output)
     }
+  }
+
+  /// Styled cell text with its syntax characters removed and its links tagged.
+  private func cellText(
+    _ text: String, isHeader: Bool, alignment: TableAlignment
+  ) -> NSAttributedString {
+    let storage = NSTextStorage(string: text)
+    TableCellStyle.apply(
+      to: storage, style: highlighter.style, isHeader: isHeader, alignment: alignment)
+    let result = NSMutableAttributedString(attributedString: storage)
+    tagLinks(in: result)
+    removeMarkers(from: result)
+    stripEditorAttributes(from: result)
+    return result
   }
 
   /// Replaces each block image whose picture has loaded with an attachment.

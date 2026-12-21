@@ -70,15 +70,29 @@ struct TableGeometry: Equatable {
   static func measure(
     _ model: TableModel, maxWidth: CGFloat, style: EditorStyle, fitting: Bool = false
   ) -> TableGeometry {
-    let limit = max(minColumnWidth, min(maxColumnWidth, maxWidth - 2 * border))
     let grid = model.grid
+    return measure(
+      rows: grid.count, columns: model.columnCount, maxWidth: maxWidth, fitting: fitting
+    ) { row, column, width in
+      TableCellMeasurer.size(
+        of: grid[row][column], style: style, isHeader: row == 0,
+        alignment: width == nil ? .none : model.alignments[column], width: width)
+    }
+  }
+
+  /// Measures a table of `rows` by `columns` cells. `size` returns the text
+  /// size of a cell laid out in a width, or on one line if the width is nil.
+  @MainActor
+  static func measure(
+    rows: Int, columns: Int, maxWidth: CGFloat, fitting: Bool,
+    size: (_ row: Int, _ column: Int, _ width: CGFloat?) -> CGSize
+  ) -> TableGeometry {
+    let limit = max(minColumnWidth, min(maxColumnWidth, maxWidth - 2 * border))
     var widths: [CGFloat] = []
-    for column in 0..<model.columnCount {
+    for column in 0..<columns {
       var natural: CGFloat = 0
-      for (row, cells) in grid.enumerated() {
-        let size = TableCellMeasurer.size(
-          of: cells[column], style: style, isHeader: row == 0, alignment: .none, width: nil)
-        natural = max(natural, size.width)
+      for row in 0..<rows {
+        natural = max(natural, size(row, column, nil).width)
       }
       widths.append(min(limit, max(minColumnWidth, (natural + 2 * horizontalInset).rounded(.up))))
     }
@@ -92,13 +106,10 @@ struct TableGeometry: Equatable {
       widths = widths.map { min($0, cap) }
     }
     var heights: [CGFloat] = []
-    for (row, cells) in grid.enumerated() {
+    for row in 0..<rows {
       var height: CGFloat = 0
-      for column in 0..<model.columnCount {
-        let size = TableCellMeasurer.size(
-          of: cells[column], style: style, isHeader: row == 0,
-          alignment: model.alignments[column], width: widths[column] - 2 * horizontalInset)
-        height = max(height, size.height)
+      for column in 0..<columns {
+        height = max(height, size(row, column, widths[column] - 2 * horizontalInset).height)
       }
       heights.append((height + 2 * verticalInset).rounded(.up))
     }
@@ -175,14 +186,36 @@ enum TableCellMeasurer {
     of text: String, style: EditorStyle, isHeader: Bool, alignment: TableAlignment,
     width: CGFloat?
   ) -> CGSize {
-    let manager = layoutManager
     let sample = text.isEmpty ? "X" : text
     storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: sample)
     TableCellStyle.apply(to: storage, style: style, isHeader: isHeader, alignment: alignment)
+    let used = layOut(width: width)
+    return CGSize(width: text.isEmpty ? 0 : used.width, height: used.height)
+  }
+
+  /// Size of styled `text` laid out `width` wide, or on one line if `width` is
+  /// nil. A one-line measurement ignores the paragraph alignment.
+  static func size(of text: NSAttributedString, width: CGFloat?) -> CGSize {
+    storage.setAttributedString(text)
+    if width == nil {
+      let full = NSRange(location: 0, length: storage.length)
+      storage.enumerateAttribute(.paragraphStyle, in: full) { value, range, _ in
+        guard let paragraph = value as? NSParagraphStyle, paragraph.alignment != .natural,
+          let natural = paragraph.mutableCopy() as? NSMutableParagraphStyle
+        else { return }
+        natural.alignment = .natural
+        storage.addAttribute(.paragraphStyle, value: natural, range: range)
+      }
+    }
+    return layOut(width: width)
+  }
+
+  /// Used size of the storage text, rounded up.
+  private static func layOut(width: CGFloat?) -> CGSize {
+    let manager = layoutManager
     container.size = CGSize(width: max(1, width ?? 1e7), height: 1e7)
     manager.ensureLayout(for: container)
     let used = manager.usedRect(for: container).size
-    return CGSize(
-      width: text.isEmpty ? 0 : used.width.rounded(.up), height: used.height.rounded(.up))
+    return CGSize(width: used.width.rounded(.up), height: used.height.rounded(.up))
   }
 }

@@ -65,13 +65,14 @@ struct ReadOnlyTextView: PlatformViewRepresentable {
     }
   }
 
-  /// Text container for the hand-built TextKit 1 stack, with no padding.
+  /// Text container for the hand-built TextKit 1 stack, with no padding. The
+  /// container and layout manager lay out tables.
   @MainActor
   private static func makeStack(coordinator: Coordinator) -> NSTextContainer {
     let storage = NSTextStorage()
-    let layoutManager = NSLayoutManager()
+    let layoutManager = TableTextLayoutManager()
     storage.addLayoutManager(layoutManager)
-    let container = NSTextContainer(
+    let container = TableTextContainer(
       size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
     container.lineFragmentPadding = 0
     container.widthTracksTextView = true

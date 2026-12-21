@@ -298,7 +298,8 @@ Syntax characters are removed from the displayed text, so character offsets diff
 
 Known limits:
 
-- Tables are drawn as one image that takes the width of the view. Columns shrink and cell text wraps to fit, down to a minimum column width. Table text cannot be selected or copied, and links inside cells are not tappable. The tables flag does not apply.
+- Table columns shrink and cell text wraps to fit the width of the view, down to a minimum column width. A table wider than that is cut off at the right edge. Cell text can be selected, and links inside cells are tappable. Copied table text has one cell per line. The tables flag does not apply.
+- `MarkdownRenderer` output in your own text view shows table cells one below the other. Only `MarkdownText` lays them out in columns.
 - Images alone on a line display their picture once it loads, and show as Markdown source until then or if loading fails. Images inside other text always show as source. `MarkdownText` takes `imageProvider(_:)` like the editor does. `MarkdownRenderer` does not load images.
 - Reference links (`[text][ref]`) show their text but are not tappable. Inline links and autolinks are.
 - The `.disc` list bullet is drawn at body size, so it looks smaller than in the editor.
