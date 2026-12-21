@@ -20,20 +20,31 @@ final class ImageStore: @unchecked Sendable {
   /// The corner radius a displayed image is clipped to.
   static let cornerRadius: CGFloat = 6
 
-  /// Loads an image's bytes from its destination as written in the Markdown.
-  /// When nil, `defaultLoad` is used.
+  /// Loads image bytes from the destination as written in the Markdown.
+  /// When nil, no image is loaded.
   var provider: Provider?
   /// Called with the source of each image that finishes loading.
   var onLoad: (@MainActor (String) -> Void)?
 
-  private var images: [String: PlatformImage] = [:]
-  private var requested: Set<String> = []
+  /// Seconds after a failed load before a source is loaded again.
+  static let retryInterval: TimeInterval = 30
 
-  /// The picture for `source`, or nil while it loads or when it failed to
-  /// load. The first call for a source starts its load.
+  private var images: [String: PlatformImage] = [:]
+  private var loading: Set<String> = []
+  private var failures: [String: Date] = [:]
+
+  /// The picture for `source`, or nil while it loads or if it failed to
+  /// load. The first call for a source starts its load. A call at least
+  /// `retryInterval` seconds after a failed load starts another load.
+  /// Always nil without a `provider`.
   func image(for source: String) -> PlatformImage? {
     if let image = images[source] { return image }
-    if requested.insert(source).inserted { load(source) }
+    guard let provider, !loading.contains(source) else { return nil }
+    if let failed = failures[source], Date().timeIntervalSince(failed) < Self.retryInterval {
+      return nil
+    }
+    loading.insert(source)
+    load(source, with: provider)
     return nil
   }
 
@@ -46,9 +57,10 @@ final class ImageStore: @unchecked Sendable {
     return CGSize(width: width, height: (size.height * width / size.width).rounded())
   }
 
-  /// Loads `http`, `https`, and `file` URLs. Any other destination, including
-  /// a relative path, loads nothing.
-  static func defaultLoad(_ source: String) async -> Data? {
+  /// Load `http`, `https`, and `file` URLs. Any other destination, including
+  /// a relative path, loads nothing. Used if URL image loading is enabled and
+  /// the host supplies no provider.
+  static func loadURL(_ source: String) async -> Data? {
     guard let url = URL(string: source), let scheme = url.scheme?.lowercased() else { return nil }
     switch scheme {
     case "http", "https":
@@ -60,8 +72,7 @@ final class ImageStore: @unchecked Sendable {
     }
   }
 
-  private func load(_ source: String) {
-    let provider = self.provider ?? Self.defaultLoad
+  private func load(_ source: String, with provider: @escaping Provider) {
     Task {
       let data = await provider(source)
       await MainActor.run { self.finish(source, data: data) }
@@ -70,7 +81,12 @@ final class ImageStore: @unchecked Sendable {
 
   @MainActor
   private func finish(_ source: String, data: Data?) {
-    guard let data, let image = PlatformImage(data: data) else { return }
+    loading.remove(source)
+    guard let data, let image = PlatformImage(data: data) else {
+      failures[source] = Date()
+      return
+    }
+    failures[source] = nil
     images[source] = image
     onLoad?(source)
   }

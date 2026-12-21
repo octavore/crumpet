@@ -91,7 +91,7 @@ struct TextViewEditor: PlatformViewRepresentable {
   /// caret, or nil to paste nothing.
   var onPasteImage: ((PastedImage) -> String?)?
   /// Loads the bytes of an image from its destination as written in the
-  /// Markdown. Nil uses `ImageStore.defaultLoad`.
+  /// Markdown. Nil loads no images.
   var imageProvider: ImageStore.Provider?
   /// Blank space held above the document's first line, inside the scroll view
   /// rather than around it, so content scrolls up under a host-supplied

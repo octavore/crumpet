@@ -198,7 +198,7 @@ In a tinted8 file, the palette colors fill the same variables, and a top-level `
 
 ### Images
 
-Image markdown (`![alt](destination)`) shows the picture when the markdown is hidden. By default, the editor loads `http`, `https`, and `file` destinations, and any other destination, including a relative path, shows as a chip. To load images from your own storage, pass `imageProvider(_:)`. It receives the destination as written and returns the image bytes. Return `nil` to show a chip.
+Image markdown (`![alt](destination)`) shows the picture when the markdown is hidden. By default, the editor loads no images, and every image shows as a chip. To load `http`, `https`, and `file` destinations, pass `loadsURLImages()`. This sends network requests to the hosts in the document and reads local files. To load images from your own storage, pass `imageProvider(_:)`. It receives the destination as written and returns the image bytes. Return `nil` to show a chip.
 
 ```swift
 MarkdownEditor(text: $text)
@@ -372,7 +372,8 @@ Each modifier returns a new `MarkdownEditor`, so apply them directly to the edit
 | `.onScroll(_: (CGFloat) -> Void)`                                | Called with the vertical scroll offset whenever the document scrolls. The offset is 0 at the top and ignores the top inset.                                   | none                            |
 | `.onScrollVelocity(_: (CGFloat) -> Void)`                        | Called with the vertical scroll velocity in points per second when a drag ends. Positive toward the end of the document, negative toward the start. iOS only. | none                            |
 | `.onPasteImage(_: (PastedImage) -> String?)`                     | Called when the user pastes an image. The returned Markdown is inserted at the caret, and `nil` pastes nothing.                                               | drops the image                 |
-| `.imageProvider(_: (String) async -> Data?)`                     | Loads the picture for an image's destination. Return `nil` to show a chip.                                                                                    | loads `http(s)` and `file` URLs |
+| `.imageProvider(_: (String) async -> Data?)`                     | Loads the picture for an image's destination. Return `nil` to show a chip.                                                                                    | none                            |
+| `.loadsURLImages(_: Bool)`                                       | Loads `http`, `https`, and `file` image destinations. Ignored if `imageProvider(_:)` is set.                                                                  | `false`                         |
 | `.commands(_: EditorCommands)`                                   | Routes formatting commands into this editor. Pass the same instance for the editor's lifetime.                                                                | none                            |
 | `.editorSettings(_: EditorSettings)`                             | Applies every option in the bundle, equivalent to calling each matching modifier.                                                                             | none                            |
 | `.editorSettingsChannel(_: EditorSettingsChannel)`               | Subscribes the editor to live settings updates.                                                                                                               | none                            |

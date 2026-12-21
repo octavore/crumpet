@@ -45,6 +45,7 @@ public struct MarkdownEditor: View {
   private var onScrollVelocity: ((CGFloat) -> Void)?
   private var onPasteImage: ((PastedImage) -> String?)?
   private var imageProvider: (@Sendable (String) async -> Data?)?
+  private var loadsURLImages = false
   private var topContentInset: CGFloat = 0
   private var maxTextWidth: CGFloat = Typography.defaultMaxTextWidth
   private var horizontalPadding: CGFloat = Typography.defaultHorizontalPadding
@@ -78,7 +79,7 @@ public struct MarkdownEditor: View {
     editor.onScroll = onScroll
     editor.onScrollVelocity = onScrollVelocity
     editor.onPasteImage = onPasteImage
-    editor.imageProvider = imageProvider
+    editor.imageProvider = imageProvider ?? (loadsURLImages ? ImageStore.loadURL : nil)
     editor.topContentInset = topContentInset
     editor.maxTextWidth = maxTextWidth
     editor.horizontalPadding = horizontalPadding
@@ -298,15 +299,26 @@ public struct MarkdownEditor: View {
   /// (`![alt](destination)`) displays its picture while its syntax is
   /// concealed. `provider` receives the destination as written in the
   /// Markdown and returns the encoded image bytes, or nil to show the image
-  /// as a chip. Each destination is requested once per editor.
+  /// as a chip. A destination is requested again if its load failed at least
+  /// 30 seconds earlier.
   ///
-  /// Without this modifier, `http`, `https`, and `file` URLs are loaded and
-  /// any other destination, including a relative path, shows as a chip.
+  /// Without this modifier or ``loadsURLImages(_:)``, every image shows as a
+  /// chip.
   public func imageProvider(
     _ provider: @escaping @Sendable (String) async -> Data?
   ) -> MarkdownEditor {
     var copy = self
     copy.imageProvider = provider
+    return copy
+  }
+
+  /// Loads `http`, `https`, and `file` image destinations if `enabled`. Any
+  /// other destination, including a relative path, shows as a chip. Off by
+  /// default, because loading sends network requests to the hosts in the
+  /// document and reads local files. Ignored if ``imageProvider(_:)`` is set.
+  public func loadsURLImages(_ enabled: Bool = true) -> MarkdownEditor {
+    var copy = self
+    copy.loadsURLImages = enabled
     return copy
   }
 

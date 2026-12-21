@@ -35,6 +35,7 @@ public struct MarkdownText: View {
   private var darkSyntaxColors: EditorColorScheme?
   private var editorAppearance: EditorAppearance = .system
   private var imageProvider: (@Sendable (String) async -> Data?)?
+  private var loadsURLImages = false
   @State private var imageLoads = 0
   @Environment(\.colorScheme) private var systemAppearance
 
@@ -50,20 +51,32 @@ public struct MarkdownText: View {
     ReadOnlyTextView(
       markdown: markdown,
       style: EditorStyle(settings: settings, colorScheme: colors, customFontName: customFontName),
-      appearance: editorAppearance, imageProvider: imageProvider, imageLoads: $imageLoads)
+      appearance: editorAppearance,
+      imageProvider: imageProvider ?? (loadsURLImages ? ImageStore.loadURL : nil),
+      imageLoads: $imageLoads)
   }
 
   /// Sets how the view loads the picture for an image's destination. The
   /// provider receives the destination as written and returns the image bytes.
   /// Return nil to show the Markdown source.
   ///
-  /// Without this modifier, `http`, `https`, and `file` URLs are loaded. Only
-  /// images that are alone on their line display a picture.
+  /// Without this modifier or ``loadsURLImages(_:)``, every image shows as
+  /// Markdown source. Only images that are alone on their line display a
+  /// picture.
   public func imageProvider(
     _ provider: @escaping @Sendable (String) async -> Data?
   ) -> MarkdownText {
     var copy = self
     copy.imageProvider = provider
+    return copy
+  }
+
+  /// Loads `http`, `https`, and `file` image destinations if `enabled`. Off
+  /// by default, because loading sends network requests to the hosts in the
+  /// Markdown and reads local files. Ignored if ``imageProvider(_:)`` is set.
+  public func loadsURLImages(_ enabled: Bool = true) -> MarkdownText {
+    var copy = self
+    copy.loadsURLImages = enabled
     return copy
   }
 
